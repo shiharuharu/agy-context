@@ -405,11 +405,10 @@ def _try_arm64_rich_gate2(data, funcs, text_va, text_off):
 
 def patch_gate2_store(data, funcs, text_va, text_off, arch):
     if FUNC_STORE_CHOICE not in funcs:
-        # Antigravity >= 2.41.3 / agy >= 1.6.0 dropped the ContextWindowChoice selector:
-        # Store.ContextWindow is a thin wrapper around AutoCompactWindow, and
-        # Manager.syncContextWindow calls AutoCompactWindow directly.
+        # Store.ContextWindow is a thin wrapper around AutoCompactWindow in this layout
+        # and the ContextWindowChoice selector no longer exists (nothing to patch).
         return False, (f"[Gate 2] {FUNC_STORE_CW}: {FUNC_STORE_CHOICE} not present in binary "
-                       f"(2.41.3+ / 1.6.0+ layout), skipped")
+                       f"(no window selector), skipped")
     if FUNC_STORE_CW not in funcs:
         raise PatchError(f"symbol not found: {FUNC_STORE_CW}")
 
@@ -617,40 +616,42 @@ def patch_gate3a_checkpoint(data, funcs, text_va, text_off, arch, target_limit=N
 # --------------------------------------------------------------------------
 
 def _patch_gate3b_experiment_override(data, funcs, text_va, text_off):
-    """New layout (>= 2.41.3 / 1.6.0): the experiment override was moved out of
-    applyFeatureProviderCheckpointOverrideConfig into config.applyCheckpointExperimentOverride.
+    """Experiment-override layout: the HasFlag merge lives in config.applyCheckpointExperimentOverride
+    (instead of being inlined in config.applyFeatureProviderCheckpointOverrideConfig).
 
     That function does:
-        bl  config.selectCheckpointExperimentKey
+        bl  <experiment-key selector>
         ...
         blr x6                 ; feature-provider flag check (HasFlag)
         tbz w0, #0, <return>   ; false -> keep default checkpoint config
         <merge experiment override, incl. its hardcoded 256K max_token_limit>
 
     Turn the tbz into an unconditional `b <return>` so the flag check always fails
-    and the experiment override is never merged (same effect as the legacy fallback:
+    and the experiment override is never merged (same effect as the inline fallback:
     the default full-budget checkpoint config is kept).
 
-    Returns (changed, message) or None when the new layout does not match.
+    Located by symbol + instruction shape only (no version check); the key-selector
+    symbol is optional - if it was renamed we scan the whole function for blr+tbz.
+
+    Returns (changed, message) or None when the layout does not match.
     """
-    if FUNC_EXP_OVERRIDE not in funcs or FUNC_SELECT_EXP_KEY not in funcs:
+    if FUNC_EXP_OVERRIDE not in funcs:
         return None
     entryoff, size = funcs[FUNC_EXP_OVERRIDE]
     fn_off = text_off + entryoff
     fn_va = text_va + entryoff
     body = bytes(data[fn_off:fn_off + (size or 0x200)])
-    sel_va = text_va + funcs[FUNC_SELECT_EXP_KEY][0]
 
-    sel_rel = None
-    for rel in range(0, len(body) - 4, 4):
-        w = struct.unpack_from("<I", body, rel)[0]
-        if decode_bl_target(fn_va + rel, w) == sel_va:
-            sel_rel = rel
-            break
-    if sel_rel is None:
-        return None
+    scan_from = 0
+    if FUNC_SELECT_EXP_KEY in funcs:
+        sel_va = text_va + funcs[FUNC_SELECT_EXP_KEY][0]
+        for rel in range(0, len(body) - 4, 4):
+            w = struct.unpack_from("<I", body, rel)[0]
+            if decode_bl_target(fn_va + rel, w) == sel_va:
+                scan_from = rel + 4
+                break
 
-    for rel in range(sel_rel + 4, min(sel_rel + 0x80, len(body) - 8), 4):
+    for rel in range(scan_from, min(scan_from + 0x100, len(body) - 8), 4):
         w0, w1 = struct.unpack_from("<II", body, rel)
         if (w0 & 0xFFFFFC1F) != 0xD63F0000:  # blr xR
             continue
@@ -671,6 +672,10 @@ def _patch_gate3b_experiment_override(data, funcs, text_va, text_off):
 
 def patch_gate3b_exp_checkpoint(data, funcs, text_va, text_off, arch):
     if FUNC_EXP_CHECKPOINT not in funcs:
+        # The checkpoint override may only exist as config.applyCheckpointExperimentOverride
+        moved = _patch_gate3b_experiment_override(data, funcs, text_va, text_off)
+        if moved is not None:
+            return moved
         raise PatchError(f"symbol not found: {FUNC_EXP_CHECKPOINT}")
     entryoff, size = funcs[FUNC_EXP_CHECKPOINT]
     if size == 0:
@@ -1074,7 +1079,7 @@ def probe_gates(data, funcs, text_va, text_off, arch):
     if limit is not None:
         gates["gate3a"]["limit"] = limit
 
-    if FUNC_EXP_CHECKPOINT not in funcs:
+    if FUNC_EXP_CHECKPOINT not in funcs and FUNC_EXP_OVERRIDE not in funcs:
         add("gate3b", "实验覆盖回退 256K", FUNC_EXP_CHECKPOINT, "not_present",
             "二进制里没有该符号")
     else:
@@ -1139,7 +1144,7 @@ def main():
     if args.probe:
         text_va, text_off, arch = find_text_section(data)
         funcs = build_functions(bytes(data))
-        layout = ("v2" if FUNC_EXP_OVERRIDE in funcs else "legacy")
+        layout = ("experiment-override" if FUNC_EXP_OVERRIDE in funcs else "inline-checkpoint")
         report = {
             "binary": src,
             "arch": arch,
@@ -1186,8 +1191,9 @@ def main():
 
     print(f"[i] assessor: {assessor_state(data, funcs, text_off)} "
           f"(config.CommandAssessorEnabled; --disable-assessor / --enable-assessor)")
-    layout = ("v2 (>= 2.41.3 / 1.6.0)" if FUNC_EXP_OVERRIDE in funcs
-              else "legacy (<= 2.38.0 / 1.5.25)")
+    layout = ("experiment-override (config.applyCheckpointExperimentOverride present)"
+              if FUNC_EXP_OVERRIDE in funcs
+              else "inline-checkpoint (checkpoint override inlined in applyFeatureProviderCheckpointOverrideConfig)")
     print(f"[i] layout : {layout}")
 
     if args.locate:
