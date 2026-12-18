@@ -146,6 +146,30 @@ export async function resolvePythonAsync() {
 }
 
 /**
+ * Classifies the code signature of a macOS binary.
+ * Official Antigravity / agy builds carry a Google TeamIdentifier; any file we rewrote is
+ * re-signed ad-hoc (`codesign --sign -`), which shows up as `Signature=adhoc` /
+ * `TeamIdentifier=not set`. Restoring the original prologue bytes alone (e.g. toggling
+ * Gate S off) therefore does NOT bring the vendor signature back.
+ * @param {string} filePath
+ * @returns {'official'|'adhoc'|'unsigned'|'unknown'}
+ */
+export function classifySignature(filePath) {
+  if (process.platform !== 'darwin' || !filePath || !fs.existsSync(filePath)) return 'unknown';
+  let out = '';
+  try {
+    out = cp.execSync(`codesign -dv "${filePath}" 2>&1`, { encoding: 'utf8', timeout: 8000, windowsHide: true });
+  } catch (e) {
+    out = `${e.stdout || ''}${e.stderr || ''}`;
+    if (/not signed at all/i.test(out)) return 'unsigned';
+    return 'unknown';
+  }
+  if (/Signature=adhoc/i.test(out) || /TeamIdentifier=not set/i.test(out)) return 'adhoc';
+  if (/TeamIdentifier=\S+/.test(out)) return 'official';
+  return 'unknown';
+}
+
+/**
  * Computes SHA-256 hex digest of a file using chunked reads (low memory footprint for 200MB+ binaries).
  * @param {string} filePath
  * @returns {string|null}
@@ -506,9 +530,9 @@ async function runPatchDryRun(binaryPath, targetLimit) {
       // "[i] assessor: disabled|enabled|missing|unknown" is printed by every agy-patch.py run
       const assessorMatch = output.match(/\[i\] assessor: (\w+)/);
       const assessorState = assessorMatch ? assessorMatch[1] : 'unknown';
-      const gate3bPatched = output.includes('[=] [Gate 3B]');
+      const gate3bPatched = /\[=\] \[Gate 3B\][^\n]*already patched/.test(output);
       const gate3bUnpatched = output.includes('[*] [Gate 3B]');
-      const gate2Patched = output.includes('[=] [Gate 2]');
+      const gate2Patched = /\[=\] \[Gate 2\][^\n]*already patched/.test(output);
       const gate2Unpatched = output.includes('[*] [Gate 2]');
 
       // Clean official unpatched: Gate 3B has not been bypassed (and Gate 2, if present, has not been bypassed),
@@ -675,6 +699,20 @@ async function ensureVersionSafeBackup(item, isOfficialUnpatched) {
     (appVersion && existing.appVersion && existing.appVersion !== appVersion);
 
   if (needsRefresh && currentSha) {
+    const backupExists = existing?.backupPath && fs.existsSync(existing.backupPath);
+    const currentSig = classifySignature(item.path);
+    const backupSig = backupExists ? classifySignature(existing.backupPath) : 'unknown';
+    // Never clobber a clean vendor-signed backup with an ad-hoc re-signed binary.
+    // Closing Gate S puts the original bytes back but leaves the file ad-hoc signed, so
+    // `origSha256 !== currentSha` alone used to overwrite the official backup for good.
+    if (backupExists && backupSig === 'official' && currentSig !== 'official') {
+      return {
+        refreshed: false,
+        appVersion: existing?.appVersion || appVersion,
+        origSha256: existing?.origSha256 || null,
+        keptOfficialBackup: true
+      };
+    }
     if (!fs.existsSync(BACKUPS_DIR)) {
       fs.mkdirSync(BACKUPS_DIR, { recursive: true });
     }
@@ -818,10 +856,18 @@ export async function restoreOriginal(target = 'all') {
       const dry = await runPatchDryRun(item.path, 0);
 
       // Guard 1: Already official unpatched binary -> NEVER overwrite with any backup!
+      // Exception: if the bytes are back to the original prologue but the file is ad-hoc
+      // re-signed (Gate S toggled off), the vendor signature is gone: fall through so the
+      // official-signed backup can be put back.
       if (dry.isOfficialUnpatched) {
-        messages.push(`${item.name} 当前已是官方原版${currentVersion ? ` (v${currentVersion})` : ''}，无需还原`);
-        anyAlreadyOfficial = true;
-        continue;
+        const sig = classifySignature(item.path);
+        const metaForGuard = metaAll[item.key];
+        const hasBackup = !!(metaForGuard && metaForGuard.backupPath && fs.existsSync(metaForGuard.backupPath));
+        if (sig !== 'adhoc' || !hasBackup) {
+          messages.push(`${item.name} 当前已是官方原版${currentVersion ? ` (v${currentVersion})` : ''}，无需还原`);
+          anyAlreadyOfficial = true;
+          continue;
+        }
       }
 
       const meta = metaAll[item.key];
@@ -971,6 +1017,38 @@ export async function setAssessorDisabled(disabled, target = 'all') {
         metaAll[item.key].patchedSha256 = newSha;
         metaAll[item.key].patchedAt = new Date().toISOString();
         writeBackupMeta(metaAll);
+      }
+
+      // Turning Gate S back on restores the original prologue bytes, but our rewrite leaves
+      // the binary ad-hoc re-signed. When nothing else is patched, put the vendor-signed
+      // backup back so the file keeps its official signature (and a later unlock cannot
+      // mistake the ad-hoc copy for a new official build).
+      if (!disabled) {
+        const after = await runPatchDryRun(item.path, preset.targetLimit ?? 0);
+        if (after.isOfficialUnpatched) {
+          const meta = metaAll[item.key];
+          if (meta && meta.backupPath && fs.existsSync(meta.backupPath)) {
+            const backupSha = computeFileSha256(meta.backupPath);
+            if (!meta.origSha256 || backupSha === meta.origSha256) {
+              const tmpFile = `${item.path}.restore.tmp.${process.pid}`;
+              try {
+                fs.copyFileSync(meta.backupPath, tmpFile);
+                if (process.platform !== 'win32') fs.chmodSync(tmpFile, 0o755);
+                safeReplaceBinary(tmpFile, item.path);
+                const metaNow = readBackupMeta();
+                if (metaNow[item.key]) {
+                  metaNow[item.key].patchedSha256 = null;
+                  metaNow[item.key].restoredAt = new Date().toISOString();
+                  writeBackupMeta(metaNow);
+                }
+              } finally {
+                if (fs.existsSync(tmpFile)) {
+                  try { fs.unlinkSync(tmpFile); } catch {}
+                }
+              }
+            }
+          }
+        }
       }
     }
 

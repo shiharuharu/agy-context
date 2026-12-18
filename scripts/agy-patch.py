@@ -76,6 +76,7 @@ FUNC_SELECT_EXP_KEY = "config.selectCheckpointExperimentKey"
 FUNC_OVERRIDE = "store.AutoCompactOverride"
 FUNC_ASSESSOR = "config.CommandAssessorEnabled"
 FUNC_OVERRIDE_SPEC = "store.AutoCompactOverrideSpec"   # agy >= 1.5.25
+FUNC_EXP_OVERRIDE = "config.applyCheckpointExperimentOverride"  # Antigravity >= 2.41.3 / agy >= 1.6.0
 
 # Gate S: Go arm64 function prologue "ldr x16,[x28,#0x10] ; cmp sp,x16" -> "mov w0,#0 ; ret"
 ASSESSOR_PROLOGUE_ARM64 = bytes.fromhex("900b40f9ff6330eb")
@@ -402,9 +403,14 @@ def _try_arm64_rich_gate2(data, funcs, text_va, text_off):
 
 
 def patch_gate2_store(data, funcs, text_va, text_off, arch):
-    for sym in (FUNC_STORE_CW, FUNC_STORE_CHOICE):
-        if sym not in funcs:
-            raise PatchError(f"symbol not found: {sym}")
+    if FUNC_STORE_CHOICE not in funcs:
+        # Antigravity >= 2.41.3 / agy >= 1.6.0 dropped the ContextWindowChoice selector:
+        # Store.ContextWindow is a thin wrapper around AutoCompactWindow, and
+        # Manager.syncContextWindow calls AutoCompactWindow directly.
+        return False, (f"[Gate 2] {FUNC_STORE_CW}: {FUNC_STORE_CHOICE} not present in binary "
+                       f"(2.41.3+ / 1.6.0+ layout), skipped")
+    if FUNC_STORE_CW not in funcs:
+        raise PatchError(f"symbol not found: {FUNC_STORE_CW}")
 
     cw_entry, _ = funcs[FUNC_STORE_CW]
     ch_entry, _ = funcs[FUNC_STORE_CHOICE]
@@ -609,6 +615,50 @@ def patch_gate3a_checkpoint(data, funcs, text_va, text_off, arch, target_limit=N
 #          prevent CASCADE_USE_EXPERIMENT_CHECKPOINTER from resetting 256K
 # --------------------------------------------------------------------------
 
+def _patch_gate3b_experiment_override(data, funcs, text_va, text_off):
+    """New layout (>= 2.41.3 / 1.6.0): the experiment override was moved out of
+    applyFeatureProviderCheckpointOverrideConfig into config.applyCheckpointExperimentOverride.
+
+    That function does:
+        bl  config.selectCheckpointExperimentKey
+        ...
+        blr x6                 ; feature-provider flag check (HasFlag)
+        tbz w0, #0, <return>   ; false -> keep default checkpoint config
+    NOP the tbz so the experiment override always applies.
+
+    Returns (changed, message) or None when the new layout does not match.
+    """
+    if FUNC_EXP_OVERRIDE not in funcs or FUNC_SELECT_EXP_KEY not in funcs:
+        return None
+    entryoff, size = funcs[FUNC_EXP_OVERRIDE]
+    fn_off = text_off + entryoff
+    fn_va = text_va + entryoff
+    body = bytes(data[fn_off:fn_off + (size or 0x200)])
+    sel_va = text_va + funcs[FUNC_SELECT_EXP_KEY][0]
+
+    sel_rel = None
+    for rel in range(0, len(body) - 4, 4):
+        w = struct.unpack_from("<I", body, rel)[0]
+        if decode_bl_target(fn_va + rel, w) == sel_va:
+            sel_rel = rel
+            break
+    if sel_rel is None:
+        return None
+
+    for rel in range(sel_rel + 4, min(sel_rel + 0x80, len(body) - 8), 4):
+        w0, w1 = struct.unpack_from("<II", body, rel)
+        if (w0 & 0xFFFFFC1F) != 0xD63F0000:  # blr xR
+            continue
+        if w1 == 0xD503201F:             # nop -> already patched
+            return False, f"[Gate 3B] {FUNC_EXP_OVERRIDE}: already patched"
+        # tbz w0, #0, <label>: opc=0b0110110 (32-bit), bit index 0, Rt=w0
+        if (w1 & 0x7F000000) == 0x36000000 and (w1 & 0x0000F81F) == 0:
+            data[fn_off + rel + 4:fn_off + rel + 8] = NOP_ARM64
+            return True, (f"[Gate 3B] {FUNC_EXP_OVERRIDE}: bypassed HasFlag override "
+                          f"@ {fn_va + rel + 4:#x} (4-byte nop)")
+        return None
+    return None
+
 def patch_gate3b_exp_checkpoint(data, funcs, text_va, text_off, arch):
     if FUNC_EXP_CHECKPOINT not in funcs:
         raise PatchError(f"symbol not found: {FUNC_EXP_CHECKPOINT}")
@@ -668,6 +718,9 @@ def patch_gate3b_exp_checkpoint(data, funcs, text_va, text_off, arch):
                             f"[Gate 3B] {FUNC_EXP_CHECKPOINT}: bypassed HasFlag "
                             f"override @ {fn_va + scan + 4:#x}"
                         )
+        new_layout = _patch_gate3b_experiment_override(data, funcs, text_va, text_off)
+        if new_layout is not None:
+            return new_layout
         raise PatchError(f"{FUNC_EXP_CHECKPOINT}: arm64 override site not found")
 
     # x86-64: bypass HasFlag(expKey) `test %al,%al ; jne ...` after selectCheckpointExperimentKey
@@ -970,6 +1023,7 @@ def main():
         FUNC_STORE_CHOICE,
         FUNC_CHECKPOINT,
         FUNC_EXP_CHECKPOINT,
+        FUNC_EXP_OVERRIDE,
         FUNC_OVERRIDE,
         FUNC_ASSESSOR,
         "strings.TrimSpace",
@@ -984,6 +1038,9 @@ def main():
 
     print(f"[i] assessor: {assessor_state(data, funcs, text_off)} "
           f"(config.CommandAssessorEnabled; --disable-assessor / --enable-assessor)")
+    layout = ("v2 (>= 2.41.3 / 1.6.0)" if FUNC_EXP_OVERRIDE in funcs
+              else "legacy (<= 2.38.0 / 1.5.25)")
+    print(f"[i] layout : {layout}")
 
     if args.locate:
         return
