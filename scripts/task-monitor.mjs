@@ -9,6 +9,7 @@ import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
 import https from 'node:https';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import {
   getLanguageServerAuth,
@@ -33,8 +34,14 @@ const DISMISSED_UNREAD_FILE = path.join(PLUGIN_DATA_DIR, 'dismissed-unread.json'
 const UNREAD_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const UNREAD_TIME_TOLERANCE_MS = 1500;
 const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
+const ANNOTATION_META_CACHE_MAX = 200;
+const ANNOTATION_MISSING_TTL_MS = 5000;
+const KNOWN_WORKSPACES_CACHE_TTL_MS = 30000;
 
 const transcriptProgressCache = new Map();
+const annotationMetaCache = new Map();
+let dismissedMapCache = null;
+let knownWorkspacesCache = null;
 
 function ensurePluginDataDir() {
   if (!fs.existsSync(PLUGIN_DATA_DIR)) {
@@ -43,10 +50,24 @@ function ensurePluginDataDir() {
 }
 
 function readDismissedMap() {
+  let st;
   try {
-    if (!fs.existsSync(DISMISSED_UNREAD_FILE)) return {};
+    st = fs.statSync(DISMISSED_UNREAD_FILE);
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') {
+      dismissedMapCache = null;
+    }
+    return {};
+  }
+  const cacheKey = `${st.mtimeMs}:${st.size}`;
+  if (dismissedMapCache && dismissedMapCache.key === cacheKey) {
+    return { ...dismissedMapCache.data };
+  }
+  try {
     const parsed = JSON.parse(fs.readFileSync(DISMISSED_UNREAD_FILE, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    const data = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    dismissedMapCache = { key: cacheKey, data };
+    return { ...data };
   } catch {
     return {};
   }
@@ -57,13 +78,20 @@ function writeDismissedMap(map) {
   const entries = Object.entries(map)
     .sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0))
     .slice(0, 500);
+  const normalized = Object.fromEntries(entries);
   const tmpPath = `${DISMISSED_UNREAD_FILE}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(Object.fromEntries(entries), null, 2), 'utf8');
+  fs.writeFileSync(tmpPath, JSON.stringify(normalized, null, 2), 'utf8');
   try {
     fs.renameSync(tmpPath, DISMISSED_UNREAD_FILE);
   } catch (err) {
     try { fs.unlinkSync(tmpPath); } catch {}
     throw err;
+  }
+  try {
+    const st = fs.statSync(DISMISSED_UNREAD_FILE);
+    dismissedMapCache = { key: `${st.mtimeMs}:${st.size}`, data: normalized };
+  } catch {
+    dismissedMapCache = null;
   }
 }
 
@@ -254,18 +282,54 @@ function readConversationSummaries(limit = 200) {
   return { byId, subagentCounts, recentRows };
 }
 
+function setAnnotationMetaCache(conversationId, entry) {
+  annotationMetaCache.delete(conversationId);
+  annotationMetaCache.set(conversationId, entry);
+  if (annotationMetaCache.size > ANNOTATION_META_CACHE_MAX) {
+    const firstKey = annotationMetaCache.keys().next().value;
+    annotationMetaCache.delete(firstKey);
+  }
+}
+
 /**
  * Parse annotations/<convId>.pbtxt for last_user_view_time, pinned, archived, title
+ * Uses bounded stat-keyed LRU cache and short-TTL negative cache for missing files.
  * @param {string} conversationId
  * @returns {{ lastUserViewTimeMs: number, pinned: boolean, archived: boolean, title: string }}
  */
 function readAnnotationMeta(conversationId) {
-  const res = { lastUserViewTimeMs: 0, pinned: false, archived: false, title: '' };
-  if (!conversationId || !/^[a-zA-Z0-9_-]+$/.test(conversationId)) return res;
+  const empty = { lastUserViewTimeMs: 0, pinned: false, archived: false, title: '' };
+  if (!conversationId || !/^[a-zA-Z0-9_-]+$/.test(conversationId)) return empty;
+
+  const cached = annotationMetaCache.get(conversationId);
+  if (cached?.missing && (Date.now() - cached.checkedAt) < ANNOTATION_MISSING_TTL_MS) {
+    setAnnotationMetaCache(conversationId, cached);
+    return cached.data;
+  }
 
   const pbtxtPath = path.join(APP_DATA_DIR, 'annotations', `${conversationId}.pbtxt`);
-  if (!fs.existsSync(pbtxtPath)) return res;
+  let st;
+  try {
+    st = fs.statSync(pbtxtPath);
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') {
+      setAnnotationMetaCache(conversationId, {
+        missing: true,
+        checkedAt: Date.now(),
+        key: '',
+        data: empty
+      });
+    }
+    return empty;
+  }
 
+  const cacheKey = `${st.mtimeMs}:${st.size}`;
+  if (cached && !cached.missing && cached.key === cacheKey) {
+    setAnnotationMetaCache(conversationId, cached);
+    return cached.data;
+  }
+
+  const res = { lastUserViewTimeMs: 0, pinned: false, archived: false, title: '' };
   try {
     const text = fs.readFileSync(pbtxtPath, 'utf8');
     const secMatch = text.match(/last_user_view_time\s*:\s*\{[^}]*seconds\s*:\s*(\d+)/);
@@ -285,7 +349,21 @@ function readAnnotationMeta(conversationId) {
         res.title = titleMatch[1];
       }
     }
-  } catch {
+    setAnnotationMetaCache(conversationId, {
+      missing: false,
+      checkedAt: Date.now(),
+      key: cacheKey,
+      data: res
+    });
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') {
+      setAnnotationMetaCache(conversationId, {
+        missing: true,
+        checkedAt: Date.now(),
+        key: '',
+        data: empty
+      });
+    }
     // Ignore unreadable annotation
   }
   return res;
@@ -307,10 +385,19 @@ function parseWorkspaceInfo(workspaceUrisRaw) {
   const first = String(uris[0] || '').trim();
   if (!first) return { workspaceName: '', workspacePath: '' };
   let decoded = first;
-  try {
-    decoded = decodeURIComponent(first.replace(/^file:\/\/\/?/i, ''));
-  } catch {
-    decoded = first.replace(/^file:\/\/\/?/i, '');
+  if (/^file:\/\//i.test(first)) {
+    try {
+      decoded = fileURLToPath(first);
+    } catch {
+      try {
+        decoded = decodeURIComponent(first.replace(/^file:\/\//i, ''));
+      } catch {
+        decoded = first.replace(/^file:\/\//i, '');
+      }
+      if (/^\/[a-zA-Z]:/.test(decoded)) {
+        decoded = decoded.slice(1);
+      }
+    }
   }
   decoded = decoded.replace(/\\/g, '/').replace(/\/+$/, '');
   const parts = decoded.split('/').filter(Boolean);
@@ -713,6 +800,283 @@ export async function getTaskMonitorData({ sessionLimit = 60 } = {}) {
     unread,
     sessions
   };
+}
+
+/**
+ * Invalidate the in-memory cache for listKnownWorkspaces so subsequent calls rescan SQLite.
+ */
+export function invalidateKnownWorkspacesCache() {
+  knownWorkspacesCache = null;
+}
+
+const INTERNAL_WORKTREE_PREFIXES = [
+  path.resolve(APP_DATA_DIR, 'worktrees'),
+  path.resolve(APP_DATA_DIR, 'brain')
+].map(p => (process.platform === 'win32' ? p.toLowerCase() : p).replace(/\\/g, '/').replace(/\/+$/, ''));
+
+function isInternalWorkspacePath(resolvedPath) {
+  const norm = (process.platform === 'win32' ? resolvedPath.toLowerCase() : resolvedPath).replace(/\\/g, '/').replace(/\/+$/, '');
+  for (const prefix of INTERNAL_WORKTREE_PREFIXES) {
+    if (norm === prefix || norm.startsWith(`${prefix}/`)) return true;
+  }
+  if (/\/\.gemini\/antigravity\/(worktrees|brain)(\/|$)/i.test(norm)) return true;
+  return false;
+}
+
+/**
+ * List distinct known user Project workspace paths ordered by recent conversation activity.
+ * Excludes nested subagent sessions and internal worktree directories.
+ * Cached in memory for 30s to avoid repeatedly opening per-workspace orchestrator SQLite files.
+ * @param {number} [limit=16]
+ * @returns {Array<{ workspaceName: string, workspacePath: string, lastModifiedMs: number, hasOrchDb: boolean, activeTaskCount: number }>}
+ */
+export function listKnownWorkspaces(limit = 16) {
+  const parsedLimit = limit === undefined || limit === null ? 16 : Number(limit);
+  const requestedLimit = Number.isFinite(parsedLimit) ? Math.max(0, Math.floor(parsedLimit)) : 16;
+  if (requestedLimit === 0) return [];
+
+  const now = Date.now();
+  if (
+    knownWorkspacesCache &&
+    (now - knownWorkspacesCache.fetchedAt) < KNOWN_WORKSPACES_CACHE_TTL_MS &&
+    (knownWorkspacesCache.capacity >= requestedLimit || knownWorkspacesCache.exhausted)
+  ) {
+    return knownWorkspacesCache.items.slice(0, requestedLimit);
+  }
+
+  const fetchLimit = Math.max(requestedLimit, 16);
+  const results = [];
+  const seenPaths = new Set();
+  const seenProjectIds = new Set();
+  if (!DatabaseSync) return results;
+
+  const dbPath = path.join(APP_DATA_DIR, 'conversation_summaries.db');
+  if (!fs.existsSync(dbPath)) return results;
+
+  let db = null;
+  let readSucceeded = false;
+  let reachedLimit = false;
+  const fiveDaysAgo = now - (5 * 24 * 60 * 60 * 1000);
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    let rows = db.prepare(`
+      SELECT workspace_uris, project_id, MAX(last_modified_time) AS last_modified_time
+      FROM conversation_summaries
+      WHERE workspace_uris IS NOT NULL AND workspace_uris != ''
+        AND (parent_conversation_id IS NULL OR parent_conversation_id = '')
+        AND COALESCE(nesting_depth, 0) = 0
+        AND project_id IS NOT NULL AND project_id != '' AND project_id != 'default-cli-project'
+      GROUP BY workspace_uris, project_id
+      ORDER BY last_modified_time DESC
+      LIMIT 150
+    `).all();
+
+    if (rows.length === 0) {
+      rows = db.prepare(`
+        SELECT workspace_uris, project_id, MAX(last_modified_time) AS last_modified_time
+        FROM conversation_summaries
+        WHERE workspace_uris IS NOT NULL AND workspace_uris != ''
+          AND (parent_conversation_id IS NULL OR parent_conversation_id = '')
+          AND COALESCE(nesting_depth, 0) = 0
+        GROUP BY workspace_uris, project_id
+        ORDER BY last_modified_time DESC
+        LIMIT 150
+      `).all();
+    }
+
+    for (const row of rows) {
+      const ws = parseWorkspaceInfo(row.workspace_uris);
+      if (!ws.workspacePath) continue;
+      const resolvedWsPath = path.resolve(ws.workspacePath);
+      if (isInternalWorkspacePath(resolvedWsPath)) continue;
+      const pathKey = process.platform === 'win32' ? resolvedWsPath.toLowerCase() : resolvedWsPath;
+      const pid = String(row.project_id || '').trim();
+      if (seenPaths.has(pathKey)) continue;
+      if (pid && pid !== 'default-cli-project' && seenProjectIds.has(pid)) continue;
+      if (!fs.existsSync(resolvedWsPath)) continue;
+      seenPaths.add(pathKey);
+      if (pid && pid !== 'default-cli-project') seenProjectIds.add(pid);
+      const dbFile = path.join(resolvedWsPath, '.agents', 'agy-orchestrator', 'tasks.sqlite');
+      const hasOrchDb = fs.existsSync(dbFile);
+      let activeTaskCount = 0;
+      if (hasOrchDb) {
+        let odb = null;
+        try {
+          odb = new DatabaseSync(dbFile, { readOnly: true });
+          const cRow = odb.prepare(
+            "SELECT COUNT(*) AS cnt FROM tasks WHERE status != 'archived' AND NOT (status = 'done' AND completed_at > 0 AND completed_at < ?)"
+          ).get(fiveDaysAgo);
+          activeTaskCount = Number(cRow?.cnt) || 0;
+        } catch {
+          activeTaskCount = 0;
+        } finally {
+          if (odb) {
+            try { odb.close(); } catch {}
+          }
+        }
+      }
+      results.push({
+        workspaceName: ws.workspaceName || path.basename(resolvedWsPath),
+        workspacePath: resolvedWsPath,
+        lastModifiedMs: parseTimestampMs(row.last_modified_time),
+        hasOrchDb,
+        activeTaskCount
+      });
+      if (results.length >= fetchLimit) {
+        reachedLimit = true;
+        break;
+      }
+    }
+    readSucceeded = true;
+  } catch {
+    // Ignore DB read issues gracefully
+  } finally {
+    if (db) {
+      try { db.close(); } catch {}
+    }
+  }
+
+  if (readSucceeded) {
+    knownWorkspacesCache = {
+      fetchedAt: Date.now(),
+      capacity: fetchLimit,
+      exhausted: !reachedLimit,
+      items: results
+    };
+  }
+  return results.slice(0, requestedLimit);
+}
+
+/**
+ * Fetch real-time telemetry (running state, steps, focus, ctx tokens, model, cost)
+ * for specific conversation IDs, including nested subagent conversations.
+ * @param {string[]} ids
+ * @returns {Promise<Map<string, object>>}
+ */
+export async function getConversationTelemetryByIds(ids = []) {
+  const map = new Map();
+  const cleanIds = Array.from(new Set(
+    (Array.isArray(ids) ? ids : [])
+      .map(id => String(id || '').trim())
+      .filter(id => id && /^[a-zA-Z0-9_-]+$/.test(id))
+  ));
+  if (cleanIds.length === 0) return map;
+
+  const apiConversations = await fetchConversationsViaApi({ pageSize: 60 }).catch(() => null);
+  const apiById = new Map();
+  if (Array.isArray(apiConversations)) {
+    for (const c of apiConversations) {
+      if (c?.id) apiById.set(c.id, c);
+    }
+  }
+
+  const dbById = new Map();
+  const childRunningByParent = new Map();
+  if (DatabaseSync) {
+    const dbPath = path.join(APP_DATA_DIR, 'conversation_summaries.db');
+    if (fs.existsSync(dbPath)) {
+      let db = null;
+      try {
+        db = new DatabaseSync(dbPath, { readOnly: true });
+        const placeholders = cleanIds.map(() => '?').join(',');
+        const rows = db.prepare(`
+          SELECT
+            conversation_id,
+            title,
+            step_count,
+            last_modified_time,
+            status,
+            parent_conversation_id,
+            not_fully_idle,
+            killed
+          FROM conversation_summaries
+          WHERE conversation_id IN (${placeholders})
+        `).all(...cleanIds);
+        for (const r of rows) {
+          dbById.set(r.conversation_id, r);
+        }
+        const childRows = db.prepare(`
+          SELECT parent_conversation_id, status, not_fully_idle
+          FROM conversation_summaries
+          WHERE parent_conversation_id IN (${placeholders})
+        `).all(...cleanIds);
+        for (const cr of childRows) {
+          const p = String(cr.parent_conversation_id || '');
+          const cur = childRunningByParent.get(p) || { total: 0, running: 0 };
+          cur.total += 1;
+          if (cr.status === 'CASCADE_RUN_STATUS_RUNNING' || Number(cr.not_fully_idle) === 1) {
+            cur.running += 1;
+          }
+          childRunningByParent.set(p, cur);
+        }
+      } catch {
+        // Ignore DB read issues
+      } finally {
+        if (db) {
+          try { db.close(); } catch {}
+        }
+      }
+    }
+  }
+
+  const costMap = getCachedSessionCostMap();
+  for (const id of cleanIds) {
+    const api = apiById.get(id);
+    const dbRow = dbById.get(id);
+    const progress = extractTaskProgress(id);
+    const childSub = childRunningByParent.get(id) || { total: 0, running: 0 };
+
+    const apiRunState = String(api?.state?.runState || '');
+    const dbStatus = String(dbRow?.status || '');
+    const isKilled = Number(dbRow?.killed) === 1;
+    const isRunning = !isKilled && (
+      apiRunState === 'RUN_STATE_RUNNING'
+      || apiRunState === 'RUN_STATE_CANCELLING'
+      || dbStatus === 'CASCADE_RUN_STATUS_RUNNING'
+      || Number(dbRow?.not_fully_idle) === 1
+    );
+
+    const lastModifiedMs = Math.max(
+      parseTimestampMs(api?.state?.updateTime),
+      parseTimestampMs(dbRow?.last_modified_time),
+      Number(progress.lastStepAt) || 0
+    );
+
+    let estimatedCost = null;
+    let estimatedCostFormatted = '';
+    let costDetail = null;
+    const perf = analyzeSessionPerformance(id);
+    if (perf?.cost?.total > 0) {
+      estimatedCost = perf.cost.total;
+      estimatedCostFormatted = perf.cost.formatted;
+      costDetail = perf.cost;
+    } else {
+      const cached = costMap.get(id);
+      if (cached) {
+        estimatedCost = cached.total;
+        estimatedCostFormatted = cached.formatted;
+      }
+    }
+
+    map.set(id, {
+      conversationId: id,
+      found: Boolean(api || dbRow || progress.hasTranscript),
+      title: api?.annotations?.title || dbRow?.title || '',
+      isRunning,
+      isKilled,
+      runState: apiRunState || dbStatus || (isRunning ? 'RUNNING' : 'IDLE'),
+      stepCount: Number(dbRow?.step_count) || 0,
+      lastModifiedMs,
+      subagentTotal: childSub.total,
+      subagentRunning: childSub.running,
+      estimatedCost,
+      estimatedCostFormatted,
+      costDetail,
+      progress
+    });
+  }
+
+  return map;
 }
 
 function formatLocalDateKey(date) {

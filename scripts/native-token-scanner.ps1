@@ -393,7 +393,7 @@ public class NativeTokenScanner {
                             double? firstTextSec = GetDuration(GetBytesField(11, wrapped));
                             double? streamSec = GetDuration(GetBytesField(12, wrapped));
                             if (bodyTokens.HasValue && bodyTokens.Value >= 100 && streamSec.HasValue && streamSec.Value >= 1.0 && firstTextSec.HasValue) {
-                                string model = GetStringField(21, wrapped) ?? GetStringField(19, wrapped);
+                                string model = GetStringField(19, wrapped) ?? GetStringField(21, wrapped);
                                 if (model != null) {
                                     samples.Add(new Sample {
                                         model = model,
@@ -420,14 +420,14 @@ public class NativeTokenScanner {
                         bool generated = rawInp != 0 || outTok != 0 || cacheTok != 0;
                         string modelId = GetStringField(19, wrapped);
                         string label = GetStringField(21, wrapped);
-                        if ((modelId != null || label != null || generated) && (generated || inpTok != 0)) {
+                        if (generated) {
                             byte[] timing = GetBytesField(9, wrapped);
                             byte[] t4 = timing != null ? GetBytesField(4, timing) : null;
                             ulong? embTs = t4 != null ? GetVarintField(1, t4) : null;
                             long? ts = (embTs.HasValue && embTs.Value > 0) ? (long)embTs.Value : stepTs;
                             if (ts.HasValue && ts.Value >= start30Sec) {
                                 events.Add(new Event {
-                                    model = label ?? modelId ?? "未知模型",
+                                    model = modelId ?? label ?? "未知模型",
                                     input_tokens = inpTok,
                                     output_tokens = outTok,
                                     cached_tokens = cacheTok,

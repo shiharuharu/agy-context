@@ -235,7 +235,7 @@ export class App {
     return () => observer.disconnect();
   }
 
-  async connect(target = typeof window !== 'undefined' ? window.parent : null, source = target) {
+  async connect(target = typeof window !== 'undefined' ? window.parent : null, source = target, { initTimeoutMs = 8000 } = {}) {
     if (this._connected) {
       throw new Error('App is already connected. Call close() before connecting again.');
     }
@@ -255,7 +255,7 @@ export class App {
           appInfo: this._appInfo,
           protocolVersion: LATEST_PROTOCOL_VERSION
         }
-      });
+      }, { timeoutMs: initTimeoutMs });
       if (!initResult || typeof initResult !== 'object') {
         throw new Error('Invalid ui/initialize result');
       }

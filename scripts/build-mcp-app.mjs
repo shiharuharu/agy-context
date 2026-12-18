@@ -70,6 +70,64 @@ function prepareSdkBody(rawSdk) {
   return stripped;
 }
 
+const MODULES_DIR = path.join(SRC_DIR, 'modules');
+const ORCH_MODULES = ['orch-board.js', 'orch-dag.js', 'orch-drawer.js'];
+
+function moduleVarName(fileName) {
+  return `__mod_${fileName.replace(/\.js$/i, '').replace(/[^a-zA-Z0-9_]/g, '_')}`;
+}
+
+function bundleLocalModule(filePath, varName) {
+  const raw = fs.readFileSync(filePath, 'utf8');
+  const exportedNames = new Set();
+
+  let transformed = raw.replace(
+    /^\s*import\s*\{([^}]+)\}\s*from\s*['"]\.\/([^'"]+)['"];?\r?\n?/gm,
+    (_m, spec, depFile) => {
+      const depVar = moduleVarName(path.basename(depFile));
+      const mapped = spec
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .map(s => s.replace(/^(\S+)\s+as\s+(\S+)$/, '$1: $2'))
+        .join(', ');
+      return `const { ${mapped} } = ${depVar};\n`;
+    }
+  );
+
+  transformed = transformed.replace(
+    /^([ \t]*)export\s+((?:async\s+)?function)\s+([a-zA-Z0-9_$]+)/gm,
+    (_m, indent, kw, name) => {
+      exportedNames.add(name);
+      return `${indent}${kw} ${name}`;
+    }
+  );
+
+  transformed = transformed.replace(
+    /^([ \t]*)export\s+(const|let|var|class)\s+([a-zA-Z0-9_$]+)/gm,
+    (_m, indent, kw, name) => {
+      exportedNames.add(name);
+      return `${indent}${kw} ${name}`;
+    }
+  );
+
+  transformed = transformed.replace(
+    /^\s*export\s*\{([^}]+)\}\s*;?\r?\n?/gm,
+    (_m, spec) => {
+      for (const part of spec.split(',')) {
+        const t = part.trim();
+        if (!t) continue;
+        const m = t.match(/^(\S+)\s+as\s+(\S+)$/);
+        exportedNames.add(m ? `${m[2]}: ${m[1]}` : t);
+      }
+      return '';
+    }
+  );
+
+  const exportEntries = Array.from(exportedNames).join(', ');
+  return `const ${varName} = (() => {\n${transformed}\nreturn { ${exportEntries} };\n})();`;
+}
+
 const template = trimHtmlSafely(fs.readFileSync(path.join(SRC_DIR, 'template.html'), 'utf8'));
 const themeCss = fs.existsSync(THEME_CSS) ? fs.readFileSync(THEME_CSS, 'utf8') : '';
 const css = trimCssSafely(`${themeCss}\n${fs.readFileSync(path.join(SRC_DIR, 'styles.css'), 'utf8')}`);
@@ -77,13 +135,30 @@ const sdkRaw = fs.readFileSync(VENDOR_SDK, 'utf8');
 const appRaw = fs.readFileSync(path.join(SRC_DIR, 'app.js'), 'utf8');
 
 const sdkBody = prepareSdkBody(sdkRaw);
-const appBody = appRaw.replace(
-  /import\s*\{[\s\S]*?\}\s*from\s*['"]@modelcontextprotocol\/ext-apps['"];?\r?\n?/,
-  ''
-);
+const moduleBundles = [];
+for (const modFile of ORCH_MODULES) {
+  const fullPath = path.join(MODULES_DIR, modFile);
+  if (fs.existsSync(fullPath)) {
+    moduleBundles.push(bundleLocalModule(fullPath, moduleVarName(modFile)));
+  }
+}
+
+const appBody = appRaw
+  .replace(/import\s*\{[\s\S]*?\}\s*from\s*['"]@modelcontextprotocol\/ext-apps['"];?\r?\n?/, '')
+  .replace(/^\s*import\s*\{([^}]+)\}\s*from\s*['"]\.\/modules\/([^'"]+)['"];?\r?\n?/gm, (_m, spec, modFile) => {
+    const varName = moduleVarName(path.basename(modFile));
+    const mapped = spec
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)
+      .map(s => s.replace(/^(\S+)\s+as\s+(\S+)$/, '$1: $2'))
+      .join(', ');
+    return `const { ${mapped} } = ${varName};\n`;
+  });
 
 const bundledJs = [
   sdkBody,
+  ...moduleBundles,
   appBody
 ].join('\n').replace(/<\/script/gi, '<\\/script');
 

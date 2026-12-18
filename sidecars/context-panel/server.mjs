@@ -45,6 +45,7 @@ import {
   hasPendingMcpRefresh,
   clearPendingMcpRefresh
 } from '../../scripts/sidecar-bridge.mjs';
+import { getGoogleFontsCssForHtml } from '../../scripts/font-cache.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_JSON_PATH = join(__dirname, '..', '..', 'plugin.json');
@@ -89,6 +90,16 @@ const sharedCache = {
 
 let lastUiCommandPollAt = 0;
 let pendingJumpCommand = null;
+const waitingUiPollers = new Set();
+
+function peekPendingJumpCommand() {
+  if (!pendingJumpCommand) return null;
+  if (pendingJumpCommand.expiresAt <= Date.now()) {
+    pendingJumpCommand = null;
+    return null;
+  }
+  return { type: 'jump-conversation', conversationId: pendingJumpCommand.conversationId };
+}
 
 function consumePendingJumpCommand() {
   if (!pendingJumpCommand) return null;
@@ -102,6 +113,19 @@ function consumePendingJumpCommand() {
     try { cmd.onDelivered(); } catch {}
   }
   return { type: 'jump-conversation', conversationId: cmd.conversationId };
+}
+
+function dispatchPendingJumpCommand() {
+  const preview = peekPendingJumpCommand();
+  if (!preview) return false;
+  const waiters = Array.from(waitingUiPollers).reverse();
+  for (const waiter of waiters) {
+    if (waiter.deliver(preview)) {
+      consumePendingJumpCommand();
+      return true;
+    }
+  }
+  return false;
 }
 
 function invalidateSharedTasks() {
@@ -452,7 +476,11 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (url.pathname.startsWith('/api/') && url.pathname !== '/api/plugin/reload') {
+  if (
+    url.pathname.startsWith('/api/') &&
+    url.pathname !== '/api/plugin/reload' &&
+    url.pathname !== '/api/ui-commands/poll'
+  ) {
     lastClientActivityAt = Date.now();
   }
 
@@ -844,11 +872,79 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  // API: Lightweight Short-Poll for UI Commands (Replaces SSE to avoid exhausting Chromium's 6-connection HTTP/1.1 pool)
+  // API: Long-Poll for UI Commands (Wakes immediately on jump-conversation; avoids periodic short-poll noise)
   if (url.pathname === '/api/ui-commands/poll' && req.method === 'GET') {
     lastUiCommandPollAt = Date.now();
-    const command = consumePendingJumpCommand();
-    sendJson(res, 200, { command }, req, true);
+    const rawWaitMs = url.searchParams.get('waitMs');
+    const parsedWaitMs = rawWaitMs === null || rawWaitMs === '' ? 22000 : Number(rawWaitMs);
+    const waitMs = Number.isFinite(parsedWaitMs)
+      ? Math.max(0, Math.min(25000, Math.trunc(parsedWaitMs)))
+      : 22000;
+
+    const immediateCommand = consumePendingJumpCommand();
+    if (immediateCommand || waitMs <= 0) {
+      sendJson(res, 200, { command: immediateCommand }, req, true);
+      return;
+    }
+
+    let settled = false;
+    let timer = null;
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      waitingUiPollers.delete(waiter);
+      req.off('close', onReqClose);
+      res.off('close', onResClose);
+    };
+
+    const onResClose = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+    };
+
+    const onReqClose = () => {
+      if (settled) return;
+      if (req.aborted || res.destroyed || !req.complete) {
+        settled = true;
+        cleanup();
+      }
+    };
+
+    const waiter = {
+      deliver(command) {
+        if (settled || res.writableEnded || res.destroyed || req.aborted) {
+          if (!settled) {
+            settled = true;
+            cleanup();
+          }
+          return false;
+        }
+        settled = true;
+        cleanup();
+        lastUiCommandPollAt = Date.now();
+        try {
+          sendJson(res, 200, { command }, req, true);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+    };
+
+    timer = setTimeout(() => {
+      waiter.deliver(null);
+    }, waitMs);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+
+    req.on('close', onReqClose);
+    res.on('close', onResClose);
+    waitingUiPollers.add(waiter);
     return;
   }
 
@@ -862,7 +958,9 @@ const server = createServer(async (req, res) => {
         return;
       }
 
-      const isSidecarPollerActive = lastUiCommandPollAt > 0 && (Date.now() - lastUiCommandPollAt < 5000);
+      const isSidecarPollerActive =
+        waitingUiPollers.size > 0 ||
+        (lastUiCommandPollAt > 0 && (Date.now() - lastUiCommandPollAt < 30000));
       if (isSidecarPollerActive) {
         const delivered = await new Promise((resolve) => {
           let settled = false;
@@ -885,6 +983,7 @@ const server = createServer(async (req, res) => {
             expiresAt: Date.now() + 15000,
             onDelivered: done
           };
+          dispatchPendingJumpCommand();
         });
         if (delivered) {
           sendJson(res, 200, { success: true, jumped: true, delivered: true, activeClients: 1 }, req, false);
@@ -937,22 +1036,26 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  // Serve Main Dashboard HTML (dynamically injecting plugin.json version as single source of truth)
+  // Serve Main Dashboard HTML (dynamically injecting plugin.json version & locally cached Google Fonts CSS)
   if (url.pathname === '/' || url.pathname === '/index.html') {
     try {
       const htmlPath = join(__dirname, 'index.html');
       const htmlMtimeMs = statSync(htmlPath).mtimeMs;
       const pluginMtimeMs = existsSync(PLUGIN_JSON_PATH) ? statSync(PLUGIN_JSON_PATH).mtimeMs : 0;
+      const { css: fontsCss, mtimeMs: fontsMtimeMs } = getGoogleFontsCssForHtml();
       let html;
       if (
         cachedIndexHtml &&
         cachedIndexHtml.htmlMtimeMs === htmlMtimeMs &&
-        cachedIndexHtml.pluginMtimeMs === pluginMtimeMs
+        cachedIndexHtml.pluginMtimeMs === pluginMtimeMs &&
+        cachedIndexHtml.fontsMtimeMs === fontsMtimeMs
       ) {
         html = cachedIndexHtml.html;
       } else {
-        html = readFileSync(htmlPath, 'utf8').replaceAll('__AGY_PLUGIN_VERSION__', getLocalVersion());
-        cachedIndexHtml = { htmlMtimeMs, pluginMtimeMs, html };
+        html = readFileSync(htmlPath, 'utf8')
+          .replace('/* __AGY_GOOGLE_FONTS_CSS__ */', () => fontsCss)
+          .replaceAll('__AGY_PLUGIN_VERSION__', getLocalVersion());
+        cachedIndexHtml = { htmlMtimeMs, pluginMtimeMs, fontsMtimeMs, html };
       }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(html);
@@ -977,6 +1080,7 @@ server.listen(PORT, HOST, () => {
     console.warn('[agy-context] Failed to write sidecar runtime descriptor:', err.message);
   }
   console.log(`[agy-context] Background Sidecar daemon listening on http://${HOST}:${PORT}`);
+  getGoogleFontsCssForHtml();
   const warmupTimer = setTimeout(() => {
     warmSharedSidecarP0().catch(() => {});
   }, 250);
@@ -1003,11 +1107,10 @@ server.listen(PORT, HOST, () => {
       pendingMcpTimer.unref();
     }
   }
-  // Periodic background refresh ONLY when a UI client is connected or recently active (zero idle wakeups)
+  // Periodic background refresh ONLY when a UI client had real recent activity (zero idle wakeups)
   const warmRefreshInterval = setInterval(() => {
     const isRecentlyActive =
-      (lastUiCommandPollAt > 0 && Date.now() - lastUiCommandPollAt < 10000) ||
-      (lastClientActivityAt > 0 && Date.now() - lastClientActivityAt < 3 * 60 * 1000);
+      lastClientActivityAt > 0 && Date.now() - lastClientActivityAt < 3 * 60 * 1000;
     if (!isRecentlyActive) return;
     warmSharedSidecarP0()
       .then(() => getSharedAccountsBundle({ force: false }).catch(() => null))

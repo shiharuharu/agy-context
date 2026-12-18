@@ -3,6 +3,9 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables
 } from '@modelcontextprotocol/ext-apps';
+import { createOrchBoard } from './modules/orch-board.js';
+import { createOrchDag } from './modules/orch-dag.js';
+import { createOrchDrawer } from './modules/orch-drawer.js';
 
 // ============================================================================
 // App State & MCP Bridge (max 3 concurrent tool calls to stay under host cap 4)
@@ -12,10 +15,17 @@ const app = new App({ name: 'agy-context-dashboard', version: PLUGIN_VERSION }, 
 
 const state = {
   activeNav: 'overview',
-  sidebarCollapsed: false,
+  tasksSubview: 'monitor',
+  sidebarCollapsed: true,
   connected: false,
   version: PLUGIN_VERSION,
   tasks: null,
+  orchBoard: null,
+  orchWorkspaceRoot: '',
+  orchVersion: null,
+  orchTelemetrySig: '',
+  orchLastDetailTask: null,
+  orchFilters: { query: '', kind: 'all', priority: '', model: '' },
   heatmap: null,
   analytics: null,
   analyticsRange: 'today',
@@ -34,6 +44,7 @@ const state = {
 let sessionReqSeq = 0;
 let analyticsReqSeq = 0;
 let tasksPolling = false;
+let orchPolling = false;
 let accountsPolling = false;
 let heatmapCellByDate = new Map();
 let lastTasksRenderSig = '';
@@ -234,28 +245,77 @@ function renderChartTipHtml(data) {
   `;
 }
 
+const TIP_SELECTOR = '[data-tip], [data-tip-json], [data-heat-tip], [data-nav-label]';
+let activeTipAnchor = null;
+let activeTipSig = '';
+let suppressedTipAnchor = null;
+let isPointerPressed = false;
+let lastPointerDownAt = 0;
+let lastPointerUpAt = 0;
+
+function openExternalUrl(url) {
+  if (!url) return;
+  if (app.getHostCapabilities()?.openLinks) {
+    app.openLink({ url });
+  } else {
+    window.open(url, '_blank', 'noopener');
+  }
+}
+
+function positionFloatingTip(tip, anchorEl) {
+  const rect = anchorEl.getBoundingClientRect();
+  const tw = tip.offsetWidth || 180;
+  const th = tip.offsetHeight || 28;
+  let left;
+  let top;
+  if (anchorEl.classList?.contains('rail-btn') && state.sidebarCollapsed && window.innerWidth > 860) {
+    left = Math.min(window.innerWidth - tw - 8, rect.right + 8);
+    top = Math.max(8, Math.min(window.innerHeight - th - 8, rect.top + rect.height / 2 - th / 2));
+  } else {
+    left = rect.left + rect.width / 2 - tw / 2;
+    left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
+    top = rect.top - th - 6;
+    if (top < 8) top = Math.min(window.innerHeight - th - 8, rect.bottom + 6);
+  }
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+
 function showFloatingTip(anchorEl, content, { html = false } = {}) {
-  if (!content) return;
+  if (!content || !anchorEl) return;
   const tip = $('floating-tip');
+  if (!tip) return;
+  const sig = `${html ? 'H' : 'T'}:${content}`;
+  const isOpen = tip.classList.contains('visible') &&
+    (typeof tip.showPopover !== 'function' || tip.matches?.(':popover-open'));
+  if (isOpen && activeTipAnchor === anchorEl && activeTipSig === sig) {
+    return;
+  }
+
+  activeTipAnchor = anchorEl;
+  activeTipSig = sig;
   if (html) {
     tip.innerHTML = content;
   } else {
     tip.textContent = content;
   }
-  tip.classList.add('visible');
-  const rect = anchorEl.getBoundingClientRect();
-  const tw = tip.offsetWidth || 180;
-  const th = tip.offsetHeight || 48;
-  let left = rect.left + rect.width / 2 - tw / 2;
-  left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
-  let top = rect.top - th - 8;
-  if (top < 8) top = Math.min(window.innerHeight - th - 8, rect.bottom + 8);
-  tip.style.left = `${Math.round(left)}px`;
-  tip.style.top = `${Math.round(top)}px`;
+  if (typeof tip.showPopover === 'function' && !tip.matches?.(':popover-open')) {
+    try { tip.showPopover(); } catch {}
+  }
+  if (!isOpen) {
+    tip.classList.remove('visible');
+    void tip.offsetWidth;
+  }
+  positionFloatingTip(tip, anchorEl);
+  if (!isOpen) {
+    tip.classList.add('visible');
+  }
 }
 
 function showTipForElement(el) {
-  if (!el) return;
+  const openDialog = [...document.querySelectorAll('dialog[open]:not([data-closing])')].pop() || null;
+  if (!el || (openDialog && !openDialog.contains(el))) return;
+  if (suppressedTipAnchor && (el === suppressedTipAnchor || suppressedTipAnchor.contains?.(el))) return;
   if (el.dataset.heatTip === '1' && el.dataset.date) {
     const c = heatmapCellByDate.get(el.dataset.date);
     if (c) {
@@ -298,7 +358,14 @@ function showTipForElement(el) {
 }
 
 function hideFloatingTip() {
-  $('floating-tip').classList.remove('visible');
+  activeTipAnchor = null;
+  activeTipSig = '';
+  const tip = $('floating-tip');
+  if (!tip) return;
+  tip.classList.remove('visible');
+  if (typeof tip.hidePopover === 'function' && tip.matches?.(':popover-open')) {
+    try { tip.hidePopover(); } catch {}
+  }
 }
 
 async function copyText(text) {
@@ -390,7 +457,14 @@ const NAV_META = {
   system: { group: '管理与系统', title: '系统与解锁', sub: '256K 上下文门禁解锁、目标档位预算与插件热升级' }
 };
 
-function switchNav(navId, { skipLoad = false } = {}) {
+function switchNav(navId, { skipLoad = false, tasksSubview = '' } = {}) {
+  if (navId === 'orchestrator') {
+    navId = 'tasks';
+    tasksSubview = tasksSubview || 'board';
+  } else if (navId === 'dag') {
+    navId = 'tasks';
+    tasksSubview = tasksSubview || 'dag';
+  }
   if (!NAV_META[navId]) navId = 'overview';
   state.activeNav = navId;
   for (const btn of document.querySelectorAll('.rail-btn[data-nav]')) {
@@ -406,13 +480,21 @@ function switchNav(navId, { skipLoad = false } = {}) {
   const topInfo = $('topbar-info');
   if (topInfo) topInfo.dataset.tip = NAV_META[navId].sub;
 
+  if (navId === 'tasks' && tasksSubview) {
+    switchTasksSubview(tasksSubview, { skipLoad });
+  } else if (navId === 'tasks') {
+    renderActiveOrchSubview(true);
+  }
+
   if (skipLoad) return;
 
   if (navId === 'overview') {
     if (!state.heatmap) loadHeatmap(false);
     if (!state.tasks) loadTasks();
+    if (!state.orchBoard) loadOrchBoard(false);
   } else if (navId === 'tasks') {
-    loadTasks();
+    if (state.tasksSubview === 'monitor') loadTasks();
+    else loadOrchBoard(false);
   } else if (navId === 'analytics') {
     if (!state.analytics) loadAnalytics(false);
   } else if (navId === 'accounts') {
@@ -422,6 +504,42 @@ function switchNav(navId, { skipLoad = false } = {}) {
   } else if (navId === 'system') {
     if (!state.unlockStatus) loadUnlockStatus(false);
     if (!state.updateStatus) loadUpdateStatus();
+  }
+}
+
+function renderActiveOrchSubview(force = false) {
+  if (state.activeNav !== 'tasks' || !state.orchBoard) return;
+  if (state.tasksSubview === 'board') {
+    orchBoard.render(force ? { ...state.orchBoard, force: true } : state.orchBoard, state.orchFilters);
+  } else if (state.tasksSubview === 'dag') {
+    orchDag.render(force ? { ...state.orchBoard, force: true } : state.orchBoard);
+  }
+}
+
+function switchTasksSubview(subview, { skipLoad = false } = {}) {
+  const target = ['monitor', 'board', 'dag'].includes(subview) ? subview : 'monitor';
+  state.tasksSubview = target;
+
+  for (const tab of document.querySelectorAll('#tm-subview-tabs [data-tm-subview]')) {
+    tab.setAttribute('aria-selected', String(tab.dataset.tmSubview === target));
+  }
+  const isMonitor = target === 'monitor';
+  $('tm-monitor-pane').hidden = !isMonitor;
+  $('tm-orch-pane').hidden = target !== 'board';
+  $('tm-dag-pane').hidden = target !== 'dag';
+  $('tm-monitor-badges').hidden = !isMonitor;
+  $('tm-monitor-controls').hidden = !isMonitor;
+  $('tm-orch-controls').hidden = isMonitor;
+
+  if (!isMonitor) {
+    renderActiveOrchSubview(true);
+  }
+
+  if (skipLoad) return;
+  if (isMonitor) {
+    loadTasks();
+  } else {
+    loadOrchBoard(false);
   }
 }
 
@@ -652,7 +770,7 @@ function renderTaskCard(task, isRunning) {
   return `
     <article class="task-card" data-conv-id="${esc(task.id)}">
       <div class="task-card-head">
-        <h3 class="task-title" data-open-session="${esc(task.id)}" title="点击查看完整上下文诊断">${esc(task.title)}</h3>
+        <h3 class="task-title" data-open-session="${esc(task.id)}" data-tip="点击查看完整上下文诊断">${esc(task.title)}</h3>
         <div class="task-head-badges">
           ${costBadgeHtml}
           <span class="badge shrink-0 ${isRunning ? 'badge-running' : 'badge-done'}">${isRunning ? '运行中' : '未读'}</span>
@@ -710,6 +828,9 @@ function renderTasksViews(data) {
     badge.hidden = true;
   }
 
+  // Update Overview Orchestration Epic & Review Strip
+  renderOverviewOrchBanner(data.orchSummary || null);
+
   // Update Overview Collapsible Live Banner
   const ovDot = $('ov-live-dot');
   ovDot.className = running.length > 0 ? 'dot pulse' : (unread.length > 0 ? 'dot done' : 'dot');
@@ -717,7 +838,7 @@ function renderTasksViews(data) {
   ovCounts.textContent = totalMonitored > 0
     ? `运行中 ${running.length} · 待查收 ${unread.length}`
     : '暂无活跃后台任务';
-  ovCounts.className = running.length > 0 ? 'badge badge-running' : (unread.length > 0 ? 'badge badge-done' : 'badge');
+  ovCounts.className = 'badge badge-secondary ov-live-counts-badge';
 
   const ovCards = $('ov-live-cards');
   const combined = [...running, ...unread].slice(0, 3);
@@ -770,6 +891,216 @@ function renderTasksViews(data) {
     : renderEmptyState('暂无待查收会话', '所有已完成的会话均已审阅', '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/>');
 
   renderSessionsList();
+}
+
+const normWsPath = (p) => String(p || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+
+const orchBoard = createOrchBoard({
+  $,
+  esc,
+  fmtCompact,
+  fmtRelative,
+  showToast,
+  renderEmptyState,
+  refreshBoard: (force, opts) => loadOrchBoard(force, opts),
+  onMoveTask: (taskId, status) => handleOrchMoveTask(taskId, status)
+});
+
+const orchDag = createOrchDag({
+  $,
+  esc,
+  renderEmptyState,
+  onOpenTask: (taskId) => orchDrawer.openTaskDrawer(taskId),
+  onOpenCreate: () => orchDrawer.openCreateDialog(),
+  onGoBoard: () => switchTasksSubview('board')
+});
+
+const orchDrawer = createOrchDrawer({
+  $,
+  esc,
+  fmtCompact,
+  fmtRelative,
+  callTool,
+  showToast,
+  renderEmptyState,
+  withButtonLoading,
+  closeTopLayerDialog,
+  supportsTopLayerExit,
+  getBoard: () => state.orchBoard,
+  getWorkspaceRoot: () => state.orchWorkspaceRoot,
+  getLastDetailTask: () => state.orchLastDetailTask,
+  setLastDetailTask: (t) => { state.orchLastDetailTask = t; },
+  applyBoardPayload: (b) => applyOrchBoardPayload(b),
+  refreshBoard: (force, opts) => loadOrchBoard(force, opts),
+  onMoveTask: (taskId, status) => handleOrchMoveTask(taskId, status)
+});
+
+function renderOverviewOrchBanner(summary) {
+  const el = $('ov-orch-banner');
+  if (!el) return;
+  const counts = summary?.counts || {};
+  const total = counts.total || 0;
+  if (!summary || (!summary.exists && total === 0)) {
+    el.hidden = true;
+    el.innerHTML = '';
+    return;
+  }
+  const epic = summary.activeEpic;
+  const reviewCount = counts.review || 0;
+  const runningCount = counts.in_progress || 0;
+  const epicPct = epic && epic.total > 0 ? Math.round((epic.done / epic.total) * 100) : 0;
+
+  el.hidden = false;
+  el.innerHTML = `
+    <button type="button" class="ov-orch-link" data-jump-orch="1">
+      <div class="row-between gap-2">
+        <span class="font-semibold text-xs truncate min-w-0">${epic ? `${esc(epic.id)} · ${esc(epic.title)}` : `编排看板 (${esc(summary.workspaceName || '当前项目')})`}</span>
+        <span class="row gap-1 shrink-0">
+          ${reviewCount > 0 ? `<span class="badge orch-badge-review" data-slot="badge">待审批 ${reviewCount}</span>` : ''}
+          ${runningCount > 0 ? `<span class="badge orch-badge-running" data-slot="badge">执行中 ${runningCount}</span>` : ''}
+        </span>
+      </div>
+      ${epic ? `
+        <div class="row-between gap-2 text-2xs text-muted mono">
+          <span>Epic 进度 ${epic.done}/${epic.total}</span>
+          <span>${epicPct}%</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${epicPct}%;"></div></div>
+      ` : `<div class="text-2xs text-muted mono">待执行 ${counts.todo || 0} · 已完成 ${counts.done || 0}</div>`}
+    </button>
+  `;
+}
+
+function syncOrchHeaderControls(board) {
+  if (!board) return;
+  const wsSel = $('orch-ws-select');
+  if (wsSel) {
+    const known = Array.isArray(board.knownWorkspaces) ? board.knownWorkspaces : [];
+    const curRoot = board.workspaceRoot || state.orchWorkspaceRoot || '';
+    const options = [];
+    const seen = new Set();
+    for (const w of known) {
+      const key = normWsPath(w.workspacePath);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      options.push(w);
+    }
+    if (curRoot && !seen.has(normWsPath(curRoot))) {
+      options.unshift({
+        workspacePath: curRoot,
+        workspaceName: board.workspaceName || curRoot,
+        hasOrchDb: board.exists,
+        activeTaskCount: board.counts?.total || 0
+      });
+    }
+    const sig = `${curRoot}|${options.map(o => `${o.workspacePath}:${o.activeTaskCount || 0}:${o.hasOrchDb ? 1 : 0}`).join(',')}`;
+    if (wsSel.dataset.sig !== sig) {
+      wsSel.dataset.sig = sig;
+      wsSel.innerHTML = options.length > 0
+        ? options.map(w => {
+            const countTag = (w.activeTaskCount || 0) > 0 ? ` (${w.activeTaskCount})` : '';
+            return `<option value="${esc(w.workspacePath)}">${esc(w.workspaceName)}${countTag}</option>`;
+          }).join('')
+        : '<option value="">默认工作区</option>';
+    }
+    const matchOpt = options.find(o => normWsPath(o.workspacePath) === normWsPath(curRoot));
+    if (matchOpt) wsSel.value = matchOpt.workspacePath;
+  }
+
+  const mode = board.mode === 'autonomous' ? 'autonomous' : 'supervised';
+  const modeBtn = $('orch-mode-toggle');
+  const modeLbl = $('orch-mode-label');
+  if (modeBtn && modeLbl) {
+    modeBtn.dataset.mode = mode;
+    modeLbl.textContent = mode === 'autonomous' ? '自主模式' : '监督模式';
+    const dot = modeBtn.querySelector('.dot');
+    if (dot) dot.className = `dot ${mode === 'autonomous' ? 'running' : 'warn'}`;
+  }
+
+  const archCount = $('orch-archive-count');
+  if (archCount) archCount.textContent = String(board.counts?.archived || 0);
+
+  const tabBadge = $('tm-orch-tab-badge');
+  if (tabBadge) {
+    const activeCnt = (board.counts?.in_progress || 0) + (board.counts?.review || 0);
+    if (activeCnt > 0) {
+      tabBadge.hidden = false;
+      tabBadge.textContent = String(activeCnt);
+      tabBadge.className = `orch-tab-pill${(board.counts?.review || 0) > 0 ? ' has-review' : ''}`;
+    } else {
+      tabBadge.hidden = true;
+    }
+  }
+}
+
+function applyOrchBoardPayload(board) {
+  if (!board || board.unchanged) return;
+  state.orchBoard = board;
+  if (board.workspaceRoot) state.orchWorkspaceRoot = board.workspaceRoot;
+  state.orchVersion = board.version ?? null;
+  state.orchTelemetrySig = board.telemetrySig || '';
+
+  syncOrchHeaderControls(board);
+
+  const epics = board.epics || [];
+  const activeEpic = epics.find(e => e.status !== 'done') || epics[0] || null;
+  renderOverviewOrchBanner({
+    exists: board.exists,
+    workspaceRoot: board.workspaceRoot,
+    workspaceName: board.workspaceName,
+    mode: board.mode,
+    counts: board.counts,
+    activeEpic: activeEpic
+      ? {
+          id: activeEpic.id,
+          title: activeEpic.title,
+          done: activeEpic.childSummary?.done || 0,
+          total: activeEpic.childSummary?.total || 0
+        }
+      : null
+  });
+
+  renderActiveOrchSubview(false);
+}
+
+async function loadOrchBoard(force = false, { includeArchived = false } = {}) {
+  if (orchPolling && !force) return;
+  orchPolling = true;
+  try {
+    const res = await callTool('app_orch_get_board', {
+      workspaceRoot: state.orchWorkspaceRoot || '',
+      sinceVersion: force ? null : state.orchVersion,
+      sinceTelemetrySig: force ? '' : state.orchTelemetrySig,
+      includeArchived: Boolean(includeArchived)
+    });
+    if (res?.unchanged) {
+      state.orchVersion = res.version ?? state.orchVersion;
+      state.orchTelemetrySig = res.telemetrySig || state.orchTelemetrySig;
+      renderActiveOrchSubview(false);
+      return;
+    }
+    applyOrchBoardPayload(res);
+    updateSyncClock();
+  } catch (err) {
+    if (force) showToast(`加载编排看板失败: ${err.message}`, 'error');
+  } finally {
+    orchPolling = false;
+  }
+}
+
+async function handleOrchMoveTask(taskId, targetStatus) {
+  const res = await callTool('app_orch_mutate_task', {
+    workspaceRoot: state.orchWorkspaceRoot || '',
+    action: 'move',
+    taskId,
+    status: targetStatus,
+    force: targetStatus === 'done'
+  });
+  if (res.board) applyOrchBoardPayload(res.board);
+  if (res.heldForReview) {
+    showToast('当前为监督模式，任务已进入待查收并锁定作用域', 'warn');
+  }
+  return res;
 }
 
 async function tryJumpToConversation(convId, title) {
@@ -943,37 +1274,108 @@ function renderAnalytics(d) {
     }).join('');
   }
 
-  // Cost Donut
-  const pricedModels = models.filter(m => (m.rawCost || 0) > 0);
-  const totalCost = pricedModels.reduce((acc, m) => acc + m.rawCost, 0);
-  $('an-donut-cost').textContent = d.costEstimate?.formatted ?? '$0.00';
+  // Cost Donut (1:1 visual & interactive parity with Sidecar Segmented Onyx Ring)
+  const pricedModels = models.filter(m => m.isPriced);
+  const activeCostModels = pricedModels.filter(m => (m.rawCost || 0) > 0);
+  const totalPricedCost = pricedModels.reduce((acc, m) => acc + (m.rawCost || 0), 0);
+  const defaultCostText = d.costEstimate?.formatted ?? '$0.00';
+  const defaultSubText = (d.unpricedCount || 0) > 0 ? '部分估算' : '预估总计';
+  const donutPalette = ['var(--bar-sys)', 'var(--bar-tool)', 'var(--bar-user)', 'var(--bar-model)', 'var(--muted-foreground)'];
+  const donutRadius = 46;
+  const donutCirc = 2 * Math.PI * donutRadius;
+  const donutBaseStroke = 9.5;
+
+  donutState.activeModels = activeCostModels;
+  donutState.defaultCostText = defaultCostText;
+  donutState.defaultSubText = defaultSubText;
+
+  const centerLabelEl = $('an-donut-label');
+  const centerCostEl = $('an-donut-cost');
+  const centerSubEl = $('an-donut-sub');
+  if (centerLabelEl) {
+    centerLabelEl.hidden = true;
+    centerLabelEl.textContent = '';
+  }
+  centerCostEl.textContent = defaultCostText;
+  centerSubEl.textContent = defaultSubText;
+
   const donutSvg = $('an-donut-svg');
   const legendEl = $('an-donut-legend');
-  if (totalCost <= 0) {
-    donutSvg.innerHTML = '<circle cx="60" cy="60" r="44" fill="none" stroke="var(--chart-track)" stroke-width="14"/>';
-    legendEl.innerHTML = renderEmptyState('暂无计费明细', '', undefined, { compact: true });
+  if (activeCostModels.length === 0 || totalPricedCost <= 0) {
+    donutSvg.innerHTML = `
+      <circle cx="60" cy="60" r="${donutRadius}" stroke="var(--border)" stroke-width="${donutBaseStroke}" fill="none" />
+      <circle cx="60" cy="60" r="35" stroke="var(--border-subtle)" stroke-width="0.75" fill="none" />
+    `;
+    legendEl.innerHTML = pricedModels.length > 0
+      ? pricedModels.map((m, idx) => `
+          <div class="donut-legend-row is-zero">
+            <span class="row gap-2 min-w-0">
+              <span class="donut-legend-dot" style="background:${donutPalette[idx % donutPalette.length]};opacity:0.6;"></span>
+              <span class="truncate mono text-muted">${esc(m.model || '--')}</span>
+            </span>
+            <span class="mono text-muted shrink-0">$0.00</span>
+          </div>
+        `).join('')
+      : renderEmptyState('暂无计费模型数据', '', undefined, { compact: true });
   } else {
-    const r = 44;
-    const circ = 2 * Math.PI * r;
+    const segCount = activeCostModels.length;
+    const gap = segCount > 1 ? Math.min(3.2, (donutCirc * 0.25) / segCount) : 0;
+    const availArc = donutCirc - gap * segCount;
+    const minArc = segCount > 1 ? Math.min(2.6, availArc / segCount) : availArc;
+
+    const rawArcs = activeCostModels.map(m => ((m.rawCost || 0) / totalPricedCost) * availArc);
+    let smallDeficit = 0;
+    let largeTotal = 0;
+    rawArcs.forEach(a => {
+      if (a < minArc) smallDeficit += (minArc - a);
+      else largeTotal += (a - minArc);
+    });
+    const arcs = rawArcs.map(a => {
+      if (a <= minArc) return minArc;
+      return largeTotal > 0 ? a - smallDeficit * ((a - minArc) / largeTotal) : a;
+    });
+
     let offset = 0;
-    const topPriced = pricedModels.slice(0, 6);
-    donutSvg.innerHTML = topPriced.map((m, idx) => {
-      const frac = m.rawCost / totalCost;
-      const len = Math.max(2, frac * circ - 2.5);
-      const color = CHART_COLORS[idx % CHART_COLORS.length];
-      const seg = `<circle class="donut-seg" data-donut-idx="${idx}" cx="60" cy="60" r="${r}" fill="none" stroke="${color}" stroke-width="14" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"/>`;
-      offset += frac * circ;
-      return seg;
-    }).join('');
-    legendEl.innerHTML = topPriced.map((m, idx) => {
-      const color = CHART_COLORS[idx % CHART_COLORS.length];
+    let svgCircles = `
+      <circle cx="60" cy="60" r="${donutRadius}" stroke="var(--border-subtle)" stroke-width="${donutBaseStroke}" fill="none" />
+      <circle cx="60" cy="60" r="35" stroke="var(--border)" stroke-width="0.75" fill="none" opacity="0.55" />
+    `;
+    activeCostModels.forEach((m, idx) => {
+      const dash = Math.max(0.5, arcs[idx]);
+      const color = donutPalette[idx % donutPalette.length];
+      svgCircles += `
+        <circle class="donut-seg" data-donut-idx="${idx}" cx="60" cy="60" r="${donutRadius}"
+          fill="none" stroke="${color}" stroke-width="${donutBaseStroke}"
+          stroke-dasharray="${dash.toFixed(2)} ${donutCirc.toFixed(2)}"
+          stroke-dashoffset="-${offset.toFixed(2)}" />
+        <circle class="donut-hit" data-donut-idx="${idx}" cx="60" cy="60" r="${donutRadius}"
+          fill="none" stroke="transparent" stroke-width="18"
+          stroke-dasharray="${(dash + gap).toFixed(2)} ${donutCirc.toFixed(2)}"
+          stroke-dashoffset="-${offset.toFixed(2)}" />
+      `;
+      offset += dash + gap;
+    });
+    donutSvg.innerHTML = svgCircles;
+
+    const zeroCostModels = pricedModels.filter(m => (m.rawCost || 0) <= 0);
+    const legendItems = [
+      ...activeCostModels.map((m, idx) => ({ m, idx, active: true })),
+      ...zeroCostModels.map((m, idx) => ({ m, idx: activeCostModels.length + idx, active: false }))
+    ];
+    legendEl.innerHTML = legendItems.map(({ m, idx, active }) => {
+      const color = donutPalette[idx % donutPalette.length];
+      const dataAttr = active ? `data-donut-idx="${idx}"` : '';
+      const rowCls = active ? 'donut-legend-row' : 'donut-legend-row is-zero';
       return `
-        <div class="donut-legend-row" data-donut-idx="${idx}">
+        <div class="${rowCls}" ${dataAttr}>
           <span class="row gap-2 min-w-0">
-            <span class="color-swatch" style="background:${color};"></span>
-            <span class="truncate">${esc(m.model || '--')}</span>
+            <span class="donut-legend-dot" style="background:${color};"></span>
+            <span class="donut-legend-name truncate">${esc(m.model || '--')}</span>
           </span>
-          <span class="mono text-muted shrink-0">${esc(m.cost)}</span>
+          <span class="donut-legend-metrics mono">
+            <span class="donut-legend-pct">${esc(m.percent || '0%')}</span>
+            <span class="donut-legend-cost">${esc(m.cost || '$0.00')}</span>
+          </span>
         </div>
       `;
     }).join('');
@@ -1041,17 +1443,55 @@ function sortModelTable(button) {
   $('table-sort-status').textContent = `按 ${button.textContent.trim()} ${direction === 'ascending' ? '升序' : '降序'} 排列，共 ${rows.length} 行`;
 }
 
+const donutState = {
+  activeModels: [],
+  defaultCostText: '$0.00',
+  defaultSubText: '预估总计'
+};
+
 function highlightDonutSegment(idx) {
+  const activeIdx = idx === null || idx === undefined || idx === '' ? null : Number(idx);
   const svg = $('an-donut-svg');
+  const legend = $('an-donut-legend');
+  const centerLabelEl = $('an-donut-label');
+  const centerCostEl = $('an-donut-cost');
+  const centerSubEl = $('an-donut-sub');
+
   for (const seg of svg.querySelectorAll('.donut-seg')) {
-    if (idx === null) {
-      seg.style.opacity = '1';
-      seg.setAttribute('stroke-width', '14');
+    const sIdx = Number(seg.dataset.donutIdx);
+    const isActive = activeIdx === null || sIdx === activeIdx;
+    seg.style.opacity = isActive ? '1' : '0.25';
+    seg.setAttribute('stroke-width', sIdx === activeIdx ? '11.5' : '9.5');
+  }
+
+  for (const row of legend.querySelectorAll('.donut-legend-row[data-donut-idx]')) {
+    const rIdx = Number(row.dataset.donutIdx);
+    if (activeIdx === null) {
+      row.classList.remove('is-active', 'is-dimmed');
+    } else if (rIdx === activeIdx) {
+      row.classList.add('is-active');
+      row.classList.remove('is-dimmed');
     } else {
-      const match = seg.dataset.donutIdx === String(idx);
-      seg.style.opacity = match ? '1' : '0.28';
-      seg.setAttribute('stroke-width', match ? '16' : '14');
+      row.classList.remove('is-active');
+      row.classList.add('is-dimmed');
     }
+  }
+
+  const target = activeIdx !== null ? donutState.activeModels[activeIdx] : null;
+  if (target) {
+    if (centerLabelEl) {
+      centerLabelEl.textContent = target.model || '--';
+      centerLabelEl.hidden = false;
+    }
+    centerCostEl.textContent = target.cost || '$0.00';
+    centerSubEl.textContent = target.percent || '0%';
+  } else {
+    if (centerLabelEl) {
+      centerLabelEl.hidden = true;
+      centerLabelEl.textContent = '';
+    }
+    centerCostEl.textContent = donutState.defaultCostText;
+    centerSubEl.textContent = donutState.defaultSubText;
   }
 }
 
@@ -1397,15 +1837,22 @@ function renderSessionDetail(d) {
   $('se-output').textContent = fmtCompact(ov.totalOutputTokens || 0);
   $('se-remaining').textContent = fmtCompact(Math.max(0, limit - cur));
 
-  // Stacked Bar (synchronized with CHART_COLORS 1..4)
+  // Stacked Bar & Breakdown Swatches mapped by semantic key (parity with Sidecar)
   const bd = d.breakdown || [];
   const totalBd = Math.max(1, bd.reduce((acc, x) => acc + (x.tokens || 0), 0));
   const fillPct = Math.min(100, (cur / Math.max(1, limit)) * 100);
-  const segIds = ['se-seg-sys', 'se-seg-tool', 'se-seg-user', 'se-seg-model'];
-  segIds.forEach((id, idx) => {
-    const item = bd[idx];
-    const w = item ? (item.tokens / totalBd) * fillPct : 0;
-    $(id).style.width = `${w.toFixed(2)}%`;
+  const segByKey = { system: 'se-seg-sys', tools: 'se-seg-tool', user: 'se-seg-user', model: 'se-seg-model', chat: 'se-seg-model' };
+  const colorByKey = { system: 'var(--bar-sys)', tools: 'var(--bar-tool)', user: 'var(--bar-user)', model: 'var(--bar-model)', chat: 'var(--bar-model)' };
+  for (const id of ['se-seg-sys', 'se-seg-tool', 'se-seg-user', 'se-seg-model']) {
+    $(id).style.width = '0%';
+  }
+  bd.forEach((item, idx) => {
+    const fallbackSeg = ['se-seg-sys', 'se-seg-tool', 'se-seg-user', 'se-seg-model'][idx];
+    const targetId = segByKey[item?.key] || fallbackSeg;
+    if (targetId && $(targetId)) {
+      const w = (item.tokens / totalBd) * fillPct;
+      $(targetId).style.width = `${w.toFixed(2)}%`;
+    }
   });
 
   // Perf Strip
@@ -1425,7 +1872,11 @@ function renderSessionDetail(d) {
   // Breakdown list (monochrome scale synchronized with Stacked Bar segments)
   $('se-breakdown-list').innerHTML = bd.length > 0
     ? bd.map((item, idx) => {
-        const color = BAR_COLORS[idx % BAR_COLORS.length];
+        const color = colorByKey[item?.key] || BAR_COLORS[idx % BAR_COLORS.length];
+        const subItems = Array.isArray(item.subItems) ? item.subItems.filter(s => (s.tokens || 0) > 0) : [];
+        const subHtml = subItems.length > 0
+          ? `<div class="row-wrap gap-2 text-2xs text-muted mono" style="padding-top:2px;">${subItems.map(s => `<span>${esc(s.label)} ${fmtCompact(s.tokens)}</span>`).join('<span style="opacity:0.4;">·</span>')}</div>`
+          : '';
         return `
           <div class="stack gap-1">
             <div class="row-between gap-2 text-xs">
@@ -1436,6 +1887,7 @@ function renderSessionDetail(d) {
               <span class="mono text-muted shrink-0">${fmtCompact(item.tokens)} (${item.percent ?? 0}%)</span>
             </div>
             <div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, item.percent || 0)}%;background:${color};"></div></div>
+            ${subHtml}
           </div>
         `;
       }).join('')
@@ -1927,6 +2379,62 @@ function wireEvents() {
       switchNav(jumpBtn.dataset.jump);
       return;
     }
+    if (e.target.closest('[data-jump-orch]')) {
+      switchNav('tasks', { tasksSubview: 'board' });
+      return;
+    }
+
+    // Orchestration Card & Drawer Quick Actions
+    const orchOpen = e.target.closest('[data-orch-open]');
+    if (orchOpen) {
+      orchDrawer.openTaskDrawer(orchOpen.dataset.orchOpen);
+      return;
+    }
+    const orchApprove = e.target.closest('[data-orch-approve]');
+    if (orchApprove) {
+      const id = orchApprove.dataset.orchApprove;
+      try {
+        const res = await callTool('app_orch_mutate_task', {
+          workspaceRoot: state.orchWorkspaceRoot || '',
+          action: 'approve',
+          taskId: id
+        });
+        if (res.board) applyOrchBoardPayload(res.board);
+        if ($('orch-task-drawer')?.open && state.orchLastDetailTask?.id === id) {
+          orchDrawer.openTaskDrawer(id, { keepOpen: true });
+        }
+        showToast(`已批准 ${id} 通过`, 'ok');
+      } catch (err) {
+        showToast(`批准失败: ${err.message}`, 'error');
+      }
+      return;
+    }
+    const orchReject = e.target.closest('[data-orch-reject]');
+    if (orchReject) {
+      const id = orchReject.dataset.orchReject;
+      const matched = (state.orchBoard?.tasks || []).find(t => t.id === id) || state.orchLastDetailTask;
+      orchDrawer.openRejectDialog(id, matched?.title || '');
+      return;
+    }
+    const orchRequeue = e.target.closest('[data-orch-requeue]');
+    if (orchRequeue) {
+      const id = orchRequeue.dataset.orchRequeue;
+      try {
+        const res = await callTool('app_orch_mutate_task', {
+          workspaceRoot: state.orchWorkspaceRoot || '',
+          action: 'requeue',
+          taskId: id
+        });
+        if (res.board) applyOrchBoardPayload(res.board);
+        if ($('orch-task-drawer')?.open && state.orchLastDetailTask?.id === id) {
+          orchDrawer.openTaskDrawer(id, { keepOpen: true });
+        }
+        showToast(`已将 ${id} 重新放回待执行队列`, 'ok');
+      } catch (err) {
+        showToast(`重新派发失败: ${err.message}`, 'error');
+      }
+      return;
+    }
 
     // Heatmap cell click -> drill down into Usage Analytics
     const heatCell = e.target.closest('.heat-cell[data-date]:not(.out-span)');
@@ -1953,6 +2461,7 @@ function wireEvents() {
     const openSess = e.target.closest('[data-open-session]');
     if (openSess) {
       const id = openSess.dataset.openSession;
+      if ($('orch-task-drawer')?.open) closeTopLayerDialog($('orch-task-drawer'));
       state.selectedSessionId = id;
       switchNav('sessions', { skipLoad: true });
       if (!state.tasks) await loadTasks();
@@ -2094,8 +2603,10 @@ function wireEvents() {
 
   // Floating Tooltips & Timeline Crosshair
   document.addEventListener('mouseover', (e) => {
+    if (isPointerPressed || (e.buttons & 1) !== 0) return;
     const tlHit = e.target.closest('.tl-hit');
     if (tlHit) {
+      suppressedTipAnchor = null;
       const ch = $('tl-crosshair');
       const dot = $('tl-hover-dot');
       if (ch && dot) {
@@ -2109,8 +2620,14 @@ function wireEvents() {
       showTipForElement(tlHit);
       return;
     }
-    const target = e.target.closest('[data-tip], [data-tip-json], [data-heat-tip], [data-nav-label]');
-    if (target) showTipForElement(target);
+    const target = e.target.closest(TIP_SELECTOR);
+    if (!target) return;
+    if (suppressedTipAnchor) {
+      if (target === suppressedTipAnchor || suppressedTipAnchor.contains?.(target)) return;
+      if (!suppressedTipAnchor.isConnected && Date.now() - lastPointerUpAt < 250) return;
+      suppressedTipAnchor = null;
+    }
+    showTipForElement(target);
   });
 
   document.addEventListener('mouseout', (e) => {
@@ -2124,21 +2641,57 @@ function wireEvents() {
       }
       return;
     }
-    const target = e.target.closest('[data-tip], [data-tip-json], [data-heat-tip], [data-nav-label]');
+    const target = e.target.closest(TIP_SELECTOR);
     if (target) {
-      const nextTarget = e.relatedTarget?.closest?.('[data-tip], [data-tip-json], [data-heat-tip], [data-nav-label]');
-      if (nextTarget !== target) hideFloatingTip();
+      const nextTarget = e.relatedTarget?.closest?.(TIP_SELECTOR);
+      if (nextTarget !== target) {
+        if (suppressedTipAnchor === target && !isPointerPressed && (e.buttons & 1) === 0) {
+          suppressedTipAnchor = null;
+        }
+        if (activeTipAnchor === target) hideFloatingTip();
+      }
     }
   });
 
   document.addEventListener('focusin', (e) => {
-    const target = e.target.closest('[data-tip], [data-tip-json], [data-heat-tip], [data-nav-label]');
-    if (target) showTipForElement(target);
+    const target = e.target.closest(TIP_SELECTOR);
+    if (!target) return;
+    let isKeyboardFocus = false;
+    try {
+      isKeyboardFocus = target.matches(':focus-visible');
+    } catch {
+      isKeyboardFocus = Date.now() - lastPointerDownAt > 450;
+    }
+    if (!isKeyboardFocus) return;
+    suppressedTipAnchor = null;
+    showTipForElement(target);
   });
 
   document.addEventListener('focusout', (e) => {
-    const target = e.target.closest('[data-tip], [data-tip-json], [data-heat-tip], [data-nav-label]');
-    if (target) hideFloatingTip();
+    const target = e.target.closest(TIP_SELECTOR);
+    if (target && activeTipAnchor === target) hideFloatingTip();
+  });
+
+  document.addEventListener('pointerdown', (e) => {
+    isPointerPressed = true;
+    lastPointerDownAt = Date.now();
+    suppressedTipAnchor = e.target?.closest?.(TIP_SELECTOR) || null;
+    hideFloatingTip();
+  }, true);
+  const clearPointerPress = () => {
+    if (isPointerPressed) lastPointerUpAt = Date.now();
+    isPointerPressed = false;
+  };
+  document.addEventListener('pointerup', clearPointerPress, true);
+  document.addEventListener('pointercancel', clearPointerPress, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hideFloatingTip();
+  }, true);
+  window.addEventListener('scroll', hideFloatingTip, true);
+  window.addEventListener('blur', () => {
+    isPointerPressed = false;
+    suppressedTipAnchor = null;
+    hideFloatingTip();
   });
 
   // Donut Hover Linkage (SVG & Legend)
@@ -2147,9 +2700,9 @@ function wireEvents() {
     highlightDonutSegment(item ? item.dataset.donutIdx : null);
   };
   $('an-donut-svg').addEventListener('mouseover', handleDonutHover);
-  $('an-donut-svg').addEventListener('mouseout', () => highlightDonutSegment(null));
+  $('an-donut-svg').addEventListener('mouseleave', () => highlightDonutSegment(null));
   $('an-donut-legend').addEventListener('mouseover', handleDonutHover);
-  $('an-donut-legend').addEventListener('mouseout', () => highlightDonutSegment(null));
+  $('an-donut-legend').addEventListener('mouseleave', () => highlightDonutSegment(null));
 
   // Histogram Hover
   $('an-hist-bars').addEventListener('mouseover', (e) => {
@@ -2414,8 +2967,11 @@ function wireEvents() {
     const icon = $('refresh-icon');
     icon.classList.add('is-spinning');
     try {
-      if (state.activeNav === 'overview') await Promise.all([loadHeatmap(true), loadTasks(true)]);
-      else if (state.activeNav === 'tasks') await loadTasks(true);
+      if (state.activeNav === 'overview') await Promise.all([loadHeatmap(true), loadTasks(true), loadOrchBoard(true)]);
+      else if (state.activeNav === 'tasks') {
+        if (state.tasksSubview === 'monitor') await loadTasks(true);
+        else await loadOrchBoard(true);
+      }
       else if (state.activeNav === 'analytics') await loadAnalytics(true);
       else if (state.activeNav === 'accounts') await loadAccounts(true);
       else if (state.activeNav === 'sessions') {
@@ -2427,6 +2983,76 @@ function wireEvents() {
     } finally {
       setTimeout(() => icon.classList.remove('is-spinning'), 250);
     }
+  });
+
+  // Tasks Subview Switcher & Orchestration Controls
+  $('tm-subview-tabs')?.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-tm-subview]');
+    if (tab) switchTasksSubview(tab.dataset.tmSubview);
+  });
+
+  $('orch-ws-select')?.addEventListener('change', (e) => {
+    state.orchWorkspaceRoot = e.target.value || '';
+    state.orchVersion = null;
+    state.orchTelemetrySig = '';
+    orchDrawer.resetWorkspaceState?.();
+    loadOrchBoard(true);
+  });
+
+  $('orch-mode-toggle')?.addEventListener('click', async () => {
+    const cur = state.orchBoard?.mode === 'autonomous' ? 'autonomous' : 'supervised';
+    const next = cur === 'supervised' ? 'autonomous' : 'supervised';
+    try {
+      const res = await callTool('app_orch_mutate_task', {
+        workspaceRoot: state.orchWorkspaceRoot || '',
+        action: 'set_mode',
+        mode: next
+      });
+      if (res.board) applyOrchBoardPayload(res.board);
+      showToast(`已切换为${next === 'autonomous' ? '自主模式（自动关单）' : '监督模式（人工批准）'}`, 'ok');
+    } catch (err) {
+      showToast(`切换模式失败: ${err.message}`, 'error');
+    }
+  });
+
+  $('orch-product-btn')?.addEventListener('click', () => orchDrawer.openProductDrawer());
+  $('orch-archive-btn')?.addEventListener('click', () => orchDrawer.openArchiveDrawer());
+  $('orch-create-btn')?.addEventListener('click', () => orchDrawer.openCreateDialog());
+
+  $('orch-search')?.addEventListener('input', (e) => {
+    state.orchFilters.query = e.target.value || '';
+    if (state.orchBoard) orchBoard.render(state.orchBoard, state.orchFilters);
+  });
+
+  $('orch-kind-filter')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-kind]');
+    if (!btn) return;
+    state.orchFilters.kind = btn.dataset.kind;
+    for (const b of $('orch-kind-filter').querySelectorAll('[data-kind]')) {
+      b.setAttribute('aria-pressed', String(b === btn));
+    }
+    if (state.orchBoard) orchBoard.render(state.orchBoard, state.orchFilters);
+  });
+
+  $('orch-prio-filter')?.addEventListener('change', (e) => {
+    state.orchFilters.priority = e.target.value || '';
+    if (state.orchBoard) orchBoard.render(state.orchBoard, state.orchFilters);
+  });
+
+  $('orch-model-filter')?.addEventListener('change', (e) => {
+    state.orchFilters.model = e.target.value || '';
+    if (state.orchBoard) orchBoard.render(state.orchBoard, state.orchFilters);
+  });
+
+  // Unified clear button handler for shadcn/ui search input groups
+  document.addEventListener('click', (e) => {
+    const clearBtn = e.target.closest('[data-input-clear]');
+    if (!clearBtn) return;
+    const inp = clearBtn.closest('.input-group')?.querySelector('.input-group-input');
+    if (!inp) return;
+    inp.value = '';
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    inp.focus();
   });
 
   // Tasks Toolbar Actions
@@ -2571,13 +3197,12 @@ function wireEvents() {
   $('sy-check-update').addEventListener('click', () =>
     withButtonLoading($('sy-check-update'), '检查中...', () => loadUpdateStatus(true))
   );
-  $('sy-open-repo').addEventListener('click', () => {
-    if (app.getHostCapabilities()?.openLinks) {
-      app.openLink({ url: 'https://github.com/q1uuuu/agy-context' });
-    } else {
-      window.open('https://github.com/q1uuuu/agy-context', '_blank', 'noopener');
-    }
-  });
+  $('btn-help-guide')?.addEventListener('click', () =>
+    openExternalUrl('https://github.com/q1uuuu/agy-context/blob/master/GUIDE.md')
+  );
+  $('sy-open-repo').addEventListener('click', () =>
+    openExternalUrl('https://github.com/q1uuuu/agy-context')
+  );
   $('sy-apply-update').addEventListener('click', () =>
     withButtonLoading($('sy-apply-update'), '升级中...', async () => {
       try {
@@ -2669,8 +3294,13 @@ app.ontoolresult = (result) => {
   if (sc.heatmap || sc.tasks || sc.accounts) {
     updateSyncClock();
   }
-  if (sc.initialTab && NAV_META[sc.initialTab]) {
-    switchNav(sc.initialTab);
+  if (sc.orchSummary) {
+    renderOverviewOrchBanner(sc.orchSummary);
+  }
+  if (sc.initialTab) {
+    if (sc.initialTab === 'orchestrator' || sc.initialTab === 'dag' || NAV_META[sc.initialTab]) {
+      switchNav(sc.initialTab);
+    }
   }
 };
 
@@ -2678,9 +3308,39 @@ app.onhostcontextchanged = (ctx) => {
   applyHostContext(ctx);
 };
 
+const GOOGLE_FONTS_FALLBACK_URL =
+  'https://fonts.googleapis.com/css2?family=Google+Sans:ital,wght@0,400..700;1,400..700&family=Google+Sans+Code:ital,wght@0,300..800;1,300..800&family=Google+Sans+Flex:ROND,opsz,slnt,wdth,wght@0..100,6..144,-10..0,92..100,100..1000&family=Noto+Sans+SC:wght@400..700&display=swap';
+
+function ensureGoogleFontsAsync() {
+  const styleEl = $('agy-google-fonts');
+  if (styleEl && styleEl.textContent && styleEl.textContent.includes('@font-face')) {
+    return;
+  }
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = GOOGLE_FONTS_FALLBACK_URL;
+  document.head.appendChild(link);
+}
+
+async function connectWithRetry(maxAttempts = 3) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await app.connect(window.parent, window.parent, { initTimeoutMs: 8000 });
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, attempt === 1 ? 500 : 1500));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 async function init() {
   wireEvents();
-  await app.connect();
+  ensureGoogleFontsAsync();
+  await connectWithRetry(3);
   state.connected = true;
   applyHostContext(app.getHostContext());
 
@@ -2689,6 +3349,7 @@ async function init() {
     if (!state.heatmap) loadHeatmap(false);
     if (!state.tasks) loadTasks();
     if (!state.accountsData) loadAccounts(false);
+    if (!state.orchBoard) loadOrchBoard(false);
   }, 35);
 
   // Defer remote GitHub update check until well after first paint
@@ -2696,22 +3357,33 @@ async function init() {
     if (!state.updateStatus) loadUpdateStatus();
   }, 1500);
 
-  // Live polling for Multi-Task Monitor (5s on Tasks when enabled; 15s on Overview)
+  // Live polling for Multi-Task Monitor (5s) & Incremental Orchestration Board (3s)
   let pollTick = 0;
   setInterval(() => {
-    if (document.hidden) return;
+    if (document.hidden || document.querySelector('dialog[open]')) return;
     pollTick++;
-    if (state.activeNav === 'tasks' && $('tm-autopoll-chk').checked) {
+    if (state.activeNav === 'tasks' && state.tasksSubview === 'monitor' && $('tm-autopoll-chk').checked) {
       loadTasks();
     } else if (state.activeNav === 'overview' && pollTick % 3 === 0) {
       loadTasks();
     }
   }, 5000);
 
-  // Quota periodic refresh (30s)
   setInterval(() => {
-    if (document.hidden) return;
-    loadAccounts(false);
+    if (document.hidden || document.querySelector('dialog[open]')) return;
+    if (state.activeNav === 'tasks' && (state.tasksSubview === 'board' || state.tasksSubview === 'dag')) {
+      loadOrchBoard(false);
+    }
+  }, 3000);
+
+  // Quota periodic refresh (30s on accounts view, 120s elsewhere)
+  let quotaTick = 0;
+  setInterval(() => {
+    if (document.hidden || document.querySelector('dialog[open]')) return;
+    quotaTick++;
+    if (state.activeNav === 'accounts' || quotaTick % 4 === 0) {
+      loadAccounts(false);
+    }
   }, 30000);
 }
 

@@ -126,7 +126,7 @@ let inFlightIncludesOlder = false;
 let activeNativeScanSeq = 0;
 let committedNativeScanSeq = 0;
 
-const DISK_INDEX_VERSION = 1;
+const DISK_INDEX_VERSION = 3;
 const DISK_INDEX_PATH = path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'agy-context', 'token-index.v1.json');
 let diskIndexLoaded = false;
 let diskIndexWriteTimer = null;
@@ -134,9 +134,14 @@ let diskIndexDirty = false;
 let scannedFullHistory = false;
 
 let cachedPricingState = null;
+let pricingStateVersion = 0;
 const modelPricingCache = new Map();
 let archiveParseCache = null;
 const dbParseCache = new Map();
+let dbParseCacheVersion = 0;
+let cachedSessionCostMap = null;
+let cachedSessionCostMapVersion = -1;
+let cachedSessionCostMapPricingVersion = -1;
 const sessionPerfCache = new Map();
 const transcriptParseCache = new Map();
 
@@ -148,6 +153,27 @@ function setBoundedCache(cacheMap, key, value, maxSize) {
     if (oldestKey !== undefined) cacheMap.delete(oldestKey);
   }
   cacheMap.set(key, value);
+}
+
+function invalidateSessionCostMapCache() {
+  cachedSessionCostMap = null;
+  cachedSessionCostMapVersion = -1;
+  cachedSessionCostMapPricingVersion = -1;
+}
+
+function setDbParseCacheEntry(dbPath, entry) {
+  setBoundedCache(dbParseCache, dbPath, entry, 512);
+  dbParseCacheVersion += 1;
+  invalidateSessionCostMapCache();
+}
+
+function deleteDbParseCacheEntry(dbPath) {
+  if (dbParseCache.delete(dbPath)) {
+    dbParseCacheVersion += 1;
+    invalidateSessionCostMapCache();
+    return true;
+  }
+  return false;
 }
 
 // OpenRouter real-time API pricing rates ($ per 1M tokens, synced 2026-11-19)
@@ -282,7 +308,9 @@ function loadPricingState() {
     }
   }
   modelPricingCache.clear();
-  cachedPricingState = { checkedAt: now, mtimeMs, merged, customOnly };
+  pricingStateVersion += 1;
+  invalidateSessionCostMapCache();
+  cachedPricingState = { checkedAt: now, mtimeMs, merged, customOnly, version: pricingStateVersion };
   return cachedPricingState;
 }
 
@@ -511,7 +539,7 @@ function loadDiskTokenIndex() {
       const stepRecords = Array.isArray(item.stepRecords)
         ? item.stepRecords.map(sr => ({ ts: sr[0] || null, textComplete: Boolean(sr[1]) }))
         : [];
-      setBoundedCache(dbParseCache, dbPath, {
+      setDbParseCacheEntry(dbPath, {
         sig: item.sig,
         archivedCount: Number(item.archivedCount || 0),
         lastGenIdx: item.lastGenIdx !== undefined ? Number(item.lastGenIdx) : -1,
@@ -525,7 +553,7 @@ function loadDiskTokenIndex() {
         totalGenerations: Number(item.totalGenerations || 0),
         skippedLarge: Number(item.skippedLarge || 0),
         hasPerfScan: Boolean(item.hasPerfScan)
-      }, 512);
+      });
     }
   } catch (err) {
     console.warn('[agy-context] Failed to load disk token index:', err.message);
@@ -719,7 +747,7 @@ function parseStepsAndGenRows(stepsRows, genRows, { useRawBlob, source, archived
         const firstTextSec = getDuration(getBytesField(11, wrapped));
         const streamSec = getDuration(getBytesField(12, wrapped));
         if (bodyTokens && bodyTokens >= 100 && streamSec && streamSec >= 1.0 && firstTextSec) {
-          const model = getStringField(21, wrapped) || getStringField(19, wrapped);
+          const model = getStringField(19, wrapped) || getStringField(21, wrapped);
           if (model) {
             samples.push({
               model,
@@ -746,14 +774,14 @@ function parseStepsAndGenRows(stepsRows, genRows, { useRawBlob, source, archived
       const generated = rawInp !== 0 || outTok !== 0 || cacheTok !== 0;
       const modelId = getStringField(19, wrapped);
       const label = getStringField(21, wrapped);
-      if ((modelId || label || generated) && (generated || inpTok !== 0)) {
+      if (generated) {
         const timing = getBytesField(9, wrapped);
         const t4 = timing ? getBytesField(4, timing) : null;
         const embTs = t4 ? getVarintField(1, t4) : null;
         const ts = (embTs && embTs > 0) ? embTs : stepTs;
         if (ts && ts > 0) {
           events.push({
-            model: label || modelId || '未知模型',
+            model: modelId || label || '未知模型',
             input_tokens: inpTok,
             output_tokens: outTok,
             cached_tokens: cacheTok,
@@ -1033,7 +1061,7 @@ function prepareNativeScanContext(includeOlderHistory = false) {
 
   for (const cachedPath of dbParseCache.keys()) {
     if (!liveDbSet.has(cachedPath)) {
-      dbParseCache.delete(cachedPath);
+      deleteDbParseCacheEntry(cachedPath);
       diskIndexDirty = true;
     }
   }
@@ -1393,10 +1421,10 @@ function finalizeDbScanDecision(decision, ctx, perfState, scanRes) {
 
   if (!scanRes.unchanged && postDbSig) {
     entry.sig = postDbSig;
-    setBoundedCache(dbParseCache, dbPath, entry, 512);
+    setDbParseCacheEntry(dbPath, entry);
     diskIndexDirty = true;
   } else if (scanRes.unchanged && postDbSig && postDbSig !== prevSig) {
-    setBoundedCache(dbParseCache, dbPath, { ...entry, sig: postDbSig }, 512);
+    setDbParseCacheEntry(dbPath, { ...entry, sig: postDbSig });
     diskIndexDirty = true;
   }
 
@@ -2526,29 +2554,65 @@ function computeCostSummaryFromEvents(events, source = 'session_db') {
   };
 }
 
+function computeDbEntrySessionCost(events) {
+  let total = 0;
+  for (const e of events) {
+    const pricing = getModelPricing(e.model);
+    if (!pricing) continue;
+    total +=
+      ((Number(e.input_tokens) || 0) / 1e6) * pricing.input +
+      ((Number(e.cached_tokens) || 0) / 1e6) * pricing.cached +
+      ((Number(e.output_tokens) || 0) / 1e6) * pricing.output;
+  }
+  if (total <= 0) return null;
+  return { total: Number(total.toFixed(6)), formatted: formatSessionCost(total) };
+}
+
+function getOrComputeDbEntrySessionCost(entry, pricingVersion) {
+  if (!entry || !Array.isArray(entry.events) || entry.events.length === 0) return null;
+  if (entry._sessionCostPricingVersion === pricingVersion && entry._sessionCost !== undefined) {
+    return entry._sessionCost;
+  }
+  const cost = computeDbEntrySessionCost(entry.events);
+  entry._sessionCost = cost;
+  entry._sessionCostPricingVersion = pricingVersion;
+  return cost;
+}
+
 /**
  * Returns cached per-session cost map keyed by conversationId from in-memory dbParseCache (zero SQLite I/O).
+ * Callers must treat the returned Map and its entries as read-only.
  * @returns {Map<string, { total: number, formatted: string }>}
  */
 export function getCachedSessionCostMap() {
   loadDiskTokenIndex();
+  const pricingState = loadPricingState();
+  const pricingVersion = pricingState.version;
+  const cacheVersion = dbParseCacheVersion;
+
+  if (
+    cachedSessionCostMap &&
+    cachedSessionCostMapVersion === cacheVersion &&
+    cachedSessionCostMapPricingVersion === pricingVersion
+  ) {
+    return cachedSessionCostMap;
+  }
+
   const map = new Map();
   for (const [dbPath, entry] of dbParseCache.entries()) {
     if (!entry || !Array.isArray(entry.events) || entry.events.length === 0) continue;
     const convId = path.basename(dbPath, '.db');
     if (!convId) continue;
-    let total = 0;
-    for (const e of entry.events) {
-      const pricing = getModelPricing(e.model);
-      if (!pricing) continue;
-      total +=
-        ((Number(e.input_tokens) || 0) / 1e6) * pricing.input +
-        ((Number(e.cached_tokens) || 0) / 1e6) * pricing.cached +
-        ((Number(e.output_tokens) || 0) / 1e6) * pricing.output;
+    const entryCost = getOrComputeDbEntrySessionCost(entry, pricingVersion);
+    if (entryCost) {
+      map.set(convId, entryCost);
     }
-    if (total > 0) {
-      map.set(convId, { total: Number(total.toFixed(6)), formatted: formatSessionCost(total) });
-    }
+  }
+
+  if (cachedPricingState && cachedPricingState.version === pricingVersion && dbParseCacheVersion === cacheVersion) {
+    cachedSessionCostMap = map;
+    cachedSessionCostMapVersion = cacheVersion;
+    cachedSessionCostMapPricingVersion = pricingVersion;
   }
   return map;
 }
@@ -2649,10 +2713,10 @@ export function analyzeSessionPerformance(conversationId) {
         const rawInp = getVarintField(2, usage) || 0;
         const cacheTok = getVarintField(5, usage) || 0;
         const inpTok = sysPrompt + rawInp;
-        const modelLabel = getStringField(21, wrapped) || getStringField(19, wrapped) || '未知模型';
+        const modelId = getStringField(19, wrapped) || getStringField(21, wrapped) || '未知模型';
         if (inpTok > 0 || cacheTok > 0 || outputTokens > 0) {
           costEvents.push({
-            model: modelLabel,
+            model: modelId,
             input_tokens: inpTok,
             cached_tokens: cacheTok,
             output_tokens: outputTokens
@@ -3067,29 +3131,55 @@ export async function analyzeTranscript(transcriptPath, options = {}) {
 
   let breakdown = [];
   if (officialUsage && Array.isArray(officialUsage.tokenGroups) && officialUsage.tokenGroups.length > 0) {
-    const sysGroup = officialUsage.tokenGroups.find(g =>
-      g.type === 'TOKEN_TYPE_SYSTEM_PROMPT' || (g.name && g.name.toLowerCase().includes('system'))
-    );
-    const toolGroup = officialUsage.tokenGroups.find(g =>
-      g.type === 'TOKEN_TYPE_TOOLS' || (g.name && g.name.toLowerCase().includes('tool'))
-    );
-    const chatGroup = officialUsage.tokenGroups.find(g =>
-      g.type === 'TOKEN_TYPE_CHAT_MESSAGES' || (g.name && g.name.toLowerCase().includes('chat'))
-    );
+    const isChatGroup = (g) => {
+      const type = String(g?.type || '');
+      const name = String(g?.name || '').toLowerCase();
+      if (type === 'TOKEN_TYPE_CHAT_MESSAGES') return true;
+      if (g?.source === 'TOKEN_SOURCE_SYSTEM') return false;
+      return name.includes('chat') || name.includes('conversation');
+    };
 
-    const sysTok = sysGroup ? sysGroup.numTokens : localParsed.systemTokens;
-    const toolTok = toolGroup ? toolGroup.numTokens : localParsed.toolsTokens;
-    const chatTok = chatGroup ? chatGroup.numTokens : (localParsed.userTokens + localParsed.assistantTokens);
+    const systemSubItems = [];
+    let sysTok = 0;
+    let chatTok = 0;
 
-    const totalGroupTok = (sysTok + toolTok + chatTok) || currentContext || 1;
+    for (const g of officialUsage.tokenGroups) {
+      const num = Number(g?.numTokens || 0);
+      if (!Number.isFinite(num) || num < 0) continue;
+      if (isChatGroup(g)) {
+        chatTok += num;
+      } else {
+        sysTok += num;
+        if (num > 0) {
+          systemSubItems.push({
+            type: g.type || '',
+            label: g.name || g.type || 'System',
+            tokens: num
+          });
+        }
+      }
+    }
+
+    systemSubItems.sort((a, b) => b.tokens - a.tokens);
+
+    const totalGroupTok = (sysTok + chatTok) || currentContext || 1;
     const sysPct = Math.round((sysTok / totalGroupTok) * 100);
-    const toolPct = Math.round((toolTok / totalGroupTok) * 100);
-    const chatPct = Math.max(0, 100 - sysPct - toolPct);
+    const chatPct = Math.max(0, 100 - sysPct);
 
     breakdown = [
-      { key: 'system', label: 'System Prompt', tokens: sysTok, percent: sysPct },
-      { key: 'tools', label: 'Tools', tokens: toolTok, percent: toolPct },
-      { key: 'chat', label: 'Chat Messages', tokens: chatTok, percent: chatPct }
+      {
+        key: 'system',
+        label: 'Instructions and tools',
+        tokens: sysTok,
+        percent: sysPct,
+        subItems: systemSubItems
+      },
+      {
+        key: 'chat',
+        label: 'Conversation',
+        tokens: chatTok,
+        percent: chatPct
+      }
     ];
   } else {
     const categorySum = localParsed.systemTokens + localParsed.toolsTokens + localParsed.userTokens + localParsed.assistantTokens || 1;

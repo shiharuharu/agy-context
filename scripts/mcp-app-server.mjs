@@ -9,44 +9,184 @@ import path from 'node:path';
 import os from 'node:os';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import {
-  analyzeTranscript,
-  analyzeGlobalTokensAsync,
-  resolveTranscriptPath,
-  getCachedWeeklyTokenSummary,
-  flushDiskTokenIndexSync
-} from './context-analyzer.mjs';
-import {
-  getTaskMonitorData,
-  markTaskRead,
-  markAllTasksRead,
-  getActivityHeatmapAsync
-} from './task-monitor.mjs';
-import {
-  fetchAccountQuota,
-  listAccounts,
-  captureCurrentAccountSnapshotAsync,
-  switchAccountAsync,
-  updateAccountAliasAsync,
-  deleteAccountAsync,
-  restartAntigravityApp,
-  readLiveQuotaCache
-} from './account-manager.mjs';
-import { callSidecarApi } from './sidecar-bridge.mjs';
-import {
-  getOverallUnlockStatus,
-  applyUnlock,
-  restoreOriginal,
-  savePreset,
-  getSavedPreset,
-  setAssessorDisabled,
-  setAutoCompactOverride
-} from './context-unlocker.mjs';
-import {
-  checkForUpdates,
-  applyOneClickUpdate,
-  getLocalVersion
-} from './updater.mjs';
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+
+function hasNativeSqlite() {
+  try {
+    const req = createRequire(import.meta.url);
+    const mod = req('node:sqlite');
+    return Boolean(mod && mod.DatabaseSync);
+  } catch {
+    return false;
+  }
+}
+
+function parseSemverTuple(verDirName) {
+  const m = String(verDirName || '').match(/^v?(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function isModernNodeTuple(t) {
+  if (!t) return false;
+  return t[0] > 22 || (t[0] === 22 && t[1] >= 13);
+}
+
+function findModernRuntimeCandidate() {
+  const candidates = [];
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const cmdPath = path.join(appData, 'Antigravity', 'bin', 'agy-node.cmd');
+    if (fs.existsSync(cmdPath)) {
+      try {
+        const text = fs.readFileSync(cmdPath, 'utf8');
+        const m = text.match(/"([^"]+Antigravity\.exe)"/i);
+        if (m && fs.existsSync(m[1])) {
+          candidates.push({ bin: m[1], isElectron: true });
+        }
+      } catch {}
+    }
+    const defaultExe = path.join(localApp, 'Programs', 'antigravity', 'Antigravity.exe');
+    if (fs.existsSync(defaultExe)) {
+      candidates.push({ bin: defaultExe, isElectron: true });
+    }
+  } else if (process.platform === 'darwin') {
+    const macExe = '/Applications/Antigravity.app/Contents/MacOS/Antigravity';
+    if (fs.existsSync(macExe)) candidates.push({ bin: macExe, isElectron: true });
+  } else {
+    for (const p of ['/usr/bin/antigravity', '/opt/Antigravity/antigravity', path.join(os.homedir(), '.local/bin/antigravity')]) {
+      if (fs.existsSync(p)) candidates.push({ bin: p, isElectron: true });
+    }
+  }
+
+  // Fallback: probe sibling NVM Node >= 22.13 installs (e.g. when default global NVM is Node 16)
+  const nvmRoots = new Set();
+  const siblingRoot = process.platform === 'win32'
+    ? path.dirname(path.dirname(process.execPath))
+    : path.dirname(path.dirname(path.dirname(process.execPath)));
+  if (siblingRoot) nvmRoots.add(siblingRoot);
+  if (process.env.NVM_HOME) nvmRoots.add(process.env.NVM_HOME);
+  if (process.env.NVM_DIR) nvmRoots.add(path.join(process.env.NVM_DIR, 'versions', 'node'));
+  for (const installsRoot of nvmRoots) {
+    try {
+      if (!fs.existsSync(installsRoot)) continue;
+      const dirs = fs.readdirSync(installsRoot, { withFileTypes: true })
+        .filter(d => d.isDirectory())
+        .map(d => ({ name: d.name, ver: parseSemverTuple(d.name) }))
+        .filter(d => isModernNodeTuple(d.ver))
+        .sort((a, b) => (b.ver[0] - a.ver[0]) || (b.ver[1] - a.ver[1]) || (b.ver[2] - a.ver[2]));
+      for (const d of dirs) {
+        const exe = process.platform === 'win32'
+          ? path.join(installsRoot, d.name, 'node.exe')
+          : path.join(installsRoot, d.name, 'bin', 'node');
+        if (fs.existsSync(exe)) candidates.push({ bin: exe, isElectron: false });
+      }
+    } catch {}
+  }
+
+  return candidates[0] || null;
+}
+
+if (!hasNativeSqlite() && !process.env.AGY_MCP_REEXEC) {
+  const candidate = findModernRuntimeCandidate();
+  if (candidate) {
+    const env = { ...process.env, AGY_MCP_REEXEC: '1' };
+    if (candidate.isElectron) env.ELECTRON_RUN_AS_NODE = '1';
+    else env.NODE_NO_WARNINGS = '1';
+
+    const child = spawn(candidate.bin, [fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
+      stdio: 'inherit',
+      windowsHide: true,
+      env
+    });
+
+    const forwardSignal = (sig) => {
+      try { child.kill(sig); } catch {}
+    };
+    process.on('SIGINT', () => forwardSignal('SIGINT'));
+    process.on('SIGTERM', () => forwardSignal('SIGTERM'));
+
+    const exitCode = await new Promise((resolve) => {
+      child.on('exit', (code) => resolve(typeof code === 'number' ? code : 0));
+      child.on('error', () => resolve(1));
+    });
+    process.exit(exitCode);
+  }
+}
+
+const [
+  {
+    analyzeTranscript,
+    analyzeGlobalTokensAsync,
+    resolveTranscriptPath,
+    getCachedWeeklyTokenSummary,
+    flushDiskTokenIndexSync
+  },
+  {
+    getTaskMonitorData,
+    markTaskRead,
+    markAllTasksRead,
+    getActivityHeatmapAsync,
+    getConversationTelemetryByIds,
+    listKnownWorkspaces
+  },
+  {
+    resolveWorkspaceRoot,
+    getBoardState,
+    createTask,
+    decomposeTasks,
+    updateTask,
+    approveTask,
+    rejectTask,
+    requeueTask,
+    deleteTask,
+    assignSubagent,
+    addComment,
+    addAttachment,
+    getTaskDetail,
+    setBoardMode,
+    pollOrchestrator,
+    getProductTree,
+    saveProductTree,
+    spawnEpicFromFeature
+  },
+  {
+    fetchAccountQuota,
+    listAccounts,
+    captureCurrentAccountSnapshotAsync,
+    switchAccountAsync,
+    updateAccountAliasAsync,
+    deleteAccountAsync,
+    restartAntigravityApp,
+    readLiveQuotaCache
+  },
+  { callSidecarApi },
+  { getGoogleFontsCssForHtml },
+  {
+    getOverallUnlockStatus,
+    applyUnlock,
+    restoreOriginal,
+    savePreset,
+    getSavedPreset,
+    setAssessorDisabled,
+    setAutoCompactOverride
+  },
+  {
+    checkForUpdates,
+    applyOneClickUpdate,
+    getLocalVersion
+  }
+] = await Promise.all([
+  import('./context-analyzer.mjs'),
+  import('./task-monitor.mjs'),
+  import('./orchestrator-engine.mjs'),
+  import('./account-manager.mjs'),
+  import('./sidecar-bridge.mjs'),
+  import('./font-cache.mjs'),
+  import('./context-unlocker.mjs'),
+  import('./updater.mjs')
+]);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
@@ -71,7 +211,7 @@ const TOOLS = [
       properties: {
         tab: {
           type: 'string',
-          description: 'Optional initial section: overview, tasks, analytics, accounts, sessions, system'
+          description: 'Optional initial section: overview, tasks, orchestrator, dag, analytics, accounts, sessions, system'
         }
       }
     },
@@ -225,6 +365,197 @@ const TOOLS = [
       }
     },
     _meta: APP_ONLY_META
+  },
+  {
+    name: 'app_orch_get_board',
+    title: 'Get Orchestration Board',
+    description: 'Fetch project-scoped orchestration tasks, DAG metadata, reconciled live telemetry, and workspace selector info.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceRoot: { type: 'string' },
+        sinceVersion: { type: 'number' },
+        sinceTelemetrySig: { type: 'string' },
+        includeArchived: { type: 'boolean' }
+      }
+    },
+    _meta: APP_ONLY_META
+  },
+  {
+    name: 'app_orch_mutate_task',
+    title: 'Mutate Orchestration Task',
+    description: 'Create, update, move, approve, reject, requeue, delete, comment, attach image, or configure mode on orchestration board.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceRoot: { type: 'string' },
+        action: { type: 'string' },
+        taskId: { type: 'string' },
+        status: { type: 'string' },
+        title: { type: 'string' },
+        description: { type: 'string' },
+        taskType: { type: 'string' },
+        priority: { type: 'string' },
+        size: { type: 'string' },
+        modelHint: { type: 'string' },
+        dependsOn: { type: 'array' },
+        scope: { type: 'array' },
+        verificationCmd: { type: 'string' },
+        acceptanceCriteria: { type: 'string' },
+        planMd: { type: 'string' },
+        walkthroughMd: { type: 'string' },
+        followups: { type: 'array' },
+        parentId: { type: 'string' },
+        mode: { type: 'string' },
+        maxConcurrency: { type: 'number' },
+        kind: { type: 'string' },
+        body: { type: 'string' },
+        author: { type: 'string' },
+        filename: { type: 'string' },
+        mimeType: { type: 'string' },
+        base64Data: { type: 'string' },
+        reason: { type: 'string' },
+        note: { type: 'string' },
+        followupIndex: { type: 'number' },
+        force: { type: 'boolean' },
+        includeArchived: { type: 'boolean' }
+      }
+    },
+    _meta: APP_ONLY_META
+  },
+  {
+    name: 'app_orch_product_tree',
+    title: 'Manage Product Tree',
+    description: 'Read, update, or spawn Epics from <workspaceRoot>/.agents/product.yaml.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceRoot: { type: 'string' },
+        action: { type: 'string' },
+        tree: { type: 'object' },
+        rawYaml: { type: 'string' },
+        featureId: { type: 'string' }
+      }
+    },
+    _meta: APP_ONLY_META
+  },
+  {
+    name: 'orch_poll',
+    title: 'Poll Orchestrator Queue',
+    description: 'Poll project orchestration board for runnable parallel_batch (enforces DAG deps, verification gate, scope locks, and large/migration serialization), running tasks, and pending reviews.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceRoot: { type: 'string', description: 'Target project workspace directory (auto-resolved if omitted)' }
+      }
+    }
+  },
+  {
+    name: 'orch_decompose',
+    title: 'Decompose Epic & Subtasks',
+    description: 'Batch-create an Epic and subtasks with cycle detection, verification gate validation, and automatic UI design->impl chain split.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceRoot: { type: 'string' },
+        parentId: { type: 'string' },
+        epic: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            title: { type: 'string' },
+            description: { type: 'string' },
+            priority: { type: 'string' },
+            scope: { type: 'array', items: { type: 'string' } },
+            verificationCmd: { type: 'string' },
+            acceptanceCriteria: { type: 'string' },
+            planMd: { type: 'string' }
+          }
+        },
+        tasks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              tempId: { type: 'string' },
+              title: { type: 'string' },
+              description: { type: 'string' },
+              taskType: { type: 'string' },
+              isUi: { type: 'boolean' },
+              priority: { type: 'string' },
+              size: { type: 'string' },
+              modelHint: { type: 'string' },
+              dependsOn: { type: 'array', items: { type: 'string' } },
+              scope: { type: 'array', items: { type: 'string' } },
+              verificationCmd: { type: 'string' },
+              acceptanceCriteria: { type: 'string' },
+              planMd: { type: 'string' },
+              worktreeBranch: { type: 'string' }
+            }
+          }
+        }
+      },
+      required: ['tasks']
+    }
+  },
+  {
+    name: 'orch_update',
+    title: 'Update Orchestrator Task',
+    description: 'Update task status, plan, walkthrough, up to 3 follow-up suggestions, or scope. In supervised mode, marking done transitions to review with locked scope until user approval.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceRoot: { type: 'string' },
+        taskId: { type: 'string' },
+        status: { type: 'string', description: 'todo | in_progress | review | done | archived' },
+        title: { type: 'string' },
+        description: { type: 'string' },
+        priority: { type: 'string' },
+        size: { type: 'string' },
+        modelHint: { type: 'string' },
+        dependsOn: { type: 'array', items: { type: 'string' } },
+        scope: { type: 'array', items: { type: 'string' } },
+        verificationCmd: { type: 'string' },
+        acceptanceCriteria: { type: 'string' },
+        planMd: { type: 'string' },
+        walkthroughMd: { type: 'string' },
+        followups: { type: 'array' }
+      },
+      required: ['taskId']
+    }
+  },
+  {
+    name: 'orch_comment',
+    title: 'Comment On Orchestrator Task',
+    description: 'Append a structured comment (plan, walkthrough, question, permission, note) to an orchestration task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceRoot: { type: 'string' },
+        taskId: { type: 'string' },
+        kind: { type: 'string', description: 'plan | walkthrough | question | permission | note' },
+        author: { type: 'string' },
+        body: { type: 'string' }
+      },
+      required: ['taskId', 'body']
+    }
+  },
+  {
+    name: 'orch_assign_subagent',
+    title: 'Assign Subagent To Task',
+    description: 'Bind an Antigravity subagent conversationId to a task for live telemetry reconciliation and one-click session jump.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceRoot: { type: 'string' },
+        taskId: { type: 'string' },
+        subagentId: { type: 'string' },
+        role: { type: 'string' },
+        worktreeBranch: { type: 'string' },
+        startRunning: { type: 'boolean' }
+      },
+      required: ['taskId', 'subagentId']
+    }
   }
 ];
 
@@ -256,18 +587,23 @@ function readDashboardHtml() {
   const hasLogo = fs.existsSync(LOGO_PATH);
   const logoMtimeMs = hasLogo ? fs.statSync(LOGO_PATH).mtimeMs : 0;
   const pluginMtimeMs = fs.existsSync(PLUGIN_JSON_PATH) ? fs.statSync(PLUGIN_JSON_PATH).mtimeMs : 0;
+  const { css: fontsCss, mtimeMs: fontsMtimeMs } = getGoogleFontsCssForHtml();
 
   if (
     cachedHtmlEntry &&
     cachedHtmlEntry.htmlPath === htmlPath &&
     cachedHtmlEntry.htmlMtimeMs === htmlMtimeMs &&
     cachedHtmlEntry.logoMtimeMs === logoMtimeMs &&
-    cachedHtmlEntry.pluginMtimeMs === pluginMtimeMs
+    cachedHtmlEntry.pluginMtimeMs === pluginMtimeMs &&
+    cachedHtmlEntry.fontsMtimeMs === fontsMtimeMs
   ) {
     return cachedHtmlEntry.html;
   }
 
   let html = fs.readFileSync(htmlPath, 'utf8');
+  if (html.includes('/* __AGY_GOOGLE_FONTS_CSS__ */')) {
+    html = html.replace('/* __AGY_GOOGLE_FONTS_CSS__ */', () => fontsCss);
+  }
   if (html.includes('__AGY_PLUGIN_VERSION__')) {
     html = html.replaceAll('__AGY_PLUGIN_VERSION__', getLocalVersion());
   }
@@ -276,7 +612,7 @@ function readDashboardHtml() {
     const dataUri = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
     html = html.replaceAll('__AGY_LOGO_DATA_URI__', dataUri);
   }
-  cachedHtmlEntry = { html, htmlPath, htmlMtimeMs, logoMtimeMs, pluginMtimeMs };
+  cachedHtmlEntry = { html, htmlPath, htmlMtimeMs, logoMtimeMs, pluginMtimeMs, fontsMtimeMs };
   return html;
 }
 
@@ -294,6 +630,258 @@ async function fetchTasksPayload(sessionLimit = 60, { force = false } = {}) {
   const data = await getTaskMonitorData({ sessionLimit: limit });
   warmCache.tasks = data;
   return data;
+}
+
+function buildCompactOrchSummary(workspaceRoot = '') {
+  try {
+    const root = resolveWorkspaceRoot(workspaceRoot);
+    const board = getBoardState(root, { includeArchived: false });
+    const epics = (board.epics || []).map(e => {
+      const children = (board.tasks || []).filter(t => t.parentId === e.id);
+      const total = children.length;
+      const done = children.filter(c => c.status === 'done' || c.status === 'archived').length;
+      return {
+        id: e.id,
+        title: e.title,
+        status: e.status,
+        total,
+        done,
+        running: children.filter(c => c.status === 'in_progress').length,
+        review: children.filter(c => c.status === 'review').length
+      };
+    });
+    const activeEpic = epics.find(e => e.status !== 'done') || epics[0] || null;
+    return {
+      exists: board.exists,
+      workspaceRoot: board.workspaceRoot,
+      workspaceName: board.workspaceName,
+      mode: board.mode,
+      counts: board.counts,
+      activeEpic
+    };
+  } catch {
+    return null;
+  }
+}
+
+const STATIC_TELEMETRY_CACHE_MAX = 200;
+const STATIC_TELEMETRY_STATUSES = new Set(['done', 'review', 'archived']);
+const staticTelemetryCache = new Map(); // subagentId -> { updatedAt, telemetry }
+const BOARD_FAST_PATH_CACHE_MAX = 50;
+const BOARD_FAST_PATH_TTL_MS = 5 * 60 * 1000;
+const boardFastPathCache = new Map(); // `${root}::${includeArchived ? 1 : 0}` -> { version, hasLiveTelemetryTasks, telemetrySig, staticSubIds, cachedAt }
+
+function setStaticTelemetryCache(subagentId, updatedAt, telemetry) {
+  if (!subagentId) return;
+  if (staticTelemetryCache.has(subagentId)) {
+    staticTelemetryCache.delete(subagentId);
+  }
+  staticTelemetryCache.set(subagentId, { updatedAt, telemetry });
+  while (staticTelemetryCache.size > STATIC_TELEMETRY_CACHE_MAX) {
+    const oldestKey = staticTelemetryCache.keys().next().value;
+    staticTelemetryCache.delete(oldestKey);
+  }
+}
+
+function setBoardFastPathCache(cacheKey, entry) {
+  if (boardFastPathCache.has(cacheKey)) {
+    boardFastPathCache.delete(cacheKey);
+  }
+  boardFastPathCache.set(cacheKey, entry);
+  while (boardFastPathCache.size > BOARD_FAST_PATH_CACHE_MAX) {
+    const oldestKey = boardFastPathCache.keys().next().value;
+    boardFastPathCache.delete(oldestKey);
+  }
+}
+
+function normalizeTaskTelemetry(tele) {
+  if (!tele) {
+    return {
+      found: false,
+      isRunning: false,
+      isKilled: false,
+      stepCount: 0,
+      lastModifiedMs: 0,
+      subagentTotal: 0,
+      subagentRunning: 0,
+      estimatedCostFormatted: '',
+      costDetail: null,
+      focus: '',
+      latestActivity: '',
+      currentModel: '',
+      latestContextTokens: 0,
+      steps: [],
+      stepsDone: 0,
+      stepsTotal: 0,
+      progressPercent: null
+    };
+  }
+  return {
+    found: Boolean(tele.found),
+    isRunning: Boolean(tele.isRunning),
+    isKilled: Boolean(tele.isKilled),
+    stepCount: tele.stepCount || 0,
+    lastModifiedMs: tele.lastModifiedMs || 0,
+    subagentTotal: tele.subagentTotal || 0,
+    subagentRunning: tele.subagentRunning || 0,
+    estimatedCostFormatted: tele.estimatedCostFormatted || '',
+    costDetail: tele.costDetail || null,
+    focus: tele.progress?.focus || '',
+    latestActivity: tele.progress?.latestActivity || '',
+    currentModel: tele.progress?.currentModel || '',
+    latestContextTokens: tele.progress?.latestContextTokens || 0,
+    steps: tele.progress?.steps || [],
+    stepsDone: tele.progress?.stepsDone || 0,
+    stepsTotal: tele.progress?.stepsTotal || 0,
+    progressPercent: tele.progress?.progressPercent ?? null
+  };
+}
+
+async function buildReconciledOrchBoard({ workspaceRoot = '', sinceVersion = null, sinceTelemetrySig = '', includeArchived = false } = {}) {
+  const root = resolveWorkspaceRoot(workspaceRoot);
+  const incArchived = Boolean(includeArchived);
+  const hasSinceVersion = sinceVersion !== null && sinceVersion !== undefined;
+  const sinceVerNum = hasSinceVersion ? Number(sinceVersion) : null;
+  const cacheKey = `${root}::${incArchived ? 1 : 0}`;
+  const nowMs = Date.now();
+
+  let fullBoard = null;
+  if (hasSinceVersion) {
+    const fastEntry = boardFastPathCache.get(cacheKey);
+    if (
+      fastEntry &&
+      fastEntry.version === sinceVerNum &&
+      !fastEntry.hasLiveTelemetryTasks &&
+      String(sinceTelemetrySig || '') === fastEntry.telemetrySig &&
+      (nowMs - fastEntry.cachedAt) < BOARD_FAST_PATH_TTL_MS &&
+      fastEntry.staticSubIds.every(id => staticTelemetryCache.has(id))
+    ) {
+      const probe = getBoardState(root, { sinceVersion: sinceVerNum, includeArchived: incArchived });
+      if (probe.unchanged) {
+        return {
+          unchanged: true,
+          version: probe.version,
+          telemetrySig: fastEntry.telemetrySig,
+          workspaceRoot: probe.workspaceRoot
+        };
+      }
+      fullBoard = probe;
+    }
+  }
+
+  if (!fullBoard) {
+    fullBoard = getBoardState(root, { includeArchived: incArchived });
+  }
+
+  const allTasks = [...(fullBoard.tasks || []), ...(fullBoard.archivedTasks || [])];
+  const activeSubIds = new Set();
+  const idsToQuery = new Set();
+
+  for (const t of allTasks) {
+    if (!t.subagentId) continue;
+    if (t.status === 'in_progress') {
+      activeSubIds.add(t.subagentId);
+      staticTelemetryCache.delete(t.subagentId);
+      idsToQuery.add(t.subagentId);
+    } else if (!STATIC_TELEMETRY_STATUSES.has(t.status)) {
+      activeSubIds.add(t.subagentId);
+      idsToQuery.add(t.subagentId);
+    } else {
+      const cachedTele = staticTelemetryCache.get(t.subagentId);
+      if (!cachedTele || cachedTele.updatedAt !== t.updatedAt) {
+        idsToQuery.add(t.subagentId);
+      }
+    }
+  }
+
+  const teleMap = idsToQuery.size > 0
+    ? await getConversationTelemetryByIds(Array.from(idsToQuery))
+    : new Map();
+  const ZOMBIE_IDLE_MS = 2 * 60 * 1000;
+
+  const enrichList = (list) => list.map(t => {
+    if (!t.subagentId) return { ...t, telemetry: null, zombieAlert: false, zombieReason: '' };
+    let telemetry;
+    if (teleMap.has(t.subagentId) || idsToQuery.has(t.subagentId)) {
+      telemetry = normalizeTaskTelemetry(teleMap.get(t.subagentId));
+      if (
+        STATIC_TELEMETRY_STATUSES.has(t.status) &&
+        !activeSubIds.has(t.subagentId) &&
+        !telemetry.isRunning &&
+        telemetry.subagentRunning === 0
+      ) {
+        setStaticTelemetryCache(t.subagentId, t.updatedAt, telemetry);
+      }
+    } else {
+      telemetry = staticTelemetryCache.get(t.subagentId)?.telemetry || normalizeTaskTelemetry(null);
+    }
+
+    const refTime = telemetry.lastModifiedMs > 0 ? telemetry.lastModifiedMs : (t.updatedAt || nowMs);
+    const idleMs = Math.max(0, nowMs - refTime);
+    const zombieAlert = t.status === 'in_progress'
+      && !telemetry.isRunning
+      && telemetry.subagentRunning === 0
+      && (telemetry.isKilled || idleMs > ZOMBIE_IDLE_MS);
+    const zombieReason = zombieAlert
+      ? (telemetry.isKilled ? '子代理会话已终止' : '对应会话已停止超过 2 分钟且无子代理运行')
+      : '';
+    return { ...t, telemetry, zombieAlert, zombieReason };
+  });
+
+  const tasks = enrichList(fullBoard.tasks || []);
+  const archivedTasks = enrichList(fullBoard.archivedTasks || []);
+  const telemetrySig = tasks
+    .filter(t => t.subagentId)
+    .map(t => `${t.id}:${t.telemetry?.isRunning ? 1 : 0}:${t.telemetry?.stepsDone || 0}/${t.telemetry?.stepsTotal || 0}:${t.telemetry?.latestContextTokens || 0}:${t.telemetry?.currentModel || ''}:${t.telemetry?.estimatedCostFormatted || ''}:${t.zombieAlert ? 1 : 0}:${t.telemetry?.focus || ''}`)
+    .join('|');
+
+  const enrichedAll = [...tasks, ...archivedTasks];
+  const hasLiveTelemetryTasks = enrichedAll.some(t =>
+    t.status === 'in_progress'
+    || (t.subagentId && (!STATIC_TELEMETRY_STATUSES.has(t.status) || !staticTelemetryCache.has(t.subagentId)))
+  );
+  const staticSubIds = Array.from(new Set(
+    enrichedAll
+      .filter(t => t.subagentId && STATIC_TELEMETRY_STATUSES.has(t.status) && staticTelemetryCache.has(t.subagentId))
+      .map(t => t.subagentId)
+  ));
+  setBoardFastPathCache(cacheKey, {
+    version: fullBoard.version,
+    hasLiveTelemetryTasks,
+    telemetrySig,
+    staticSubIds,
+    cachedAt: nowMs
+  });
+
+  if (
+    hasSinceVersion &&
+    sinceVerNum === fullBoard.version &&
+    String(sinceTelemetrySig || '') === telemetrySig
+  ) {
+    return {
+      unchanged: true,
+      version: fullBoard.version,
+      telemetrySig,
+      workspaceRoot: fullBoard.workspaceRoot
+    };
+  }
+
+  let productSummary = null;
+  try {
+    const pt = getProductTree(root);
+    productSummary = { exists: pt.exists, product: pt.tree.product, stats: pt.stats };
+  } catch {}
+
+  return {
+    ...fullBoard,
+    unchanged: false,
+    telemetrySig,
+    tasks,
+    archivedTasks,
+    zombieCount: tasks.filter(t => t.zombieAlert).length,
+    knownWorkspaces: listKnownWorkspaces(12),
+    productSummary
+  };
 }
 
 async function fetchHeatmapPayload(days = 365, force = false) {
@@ -438,6 +1026,7 @@ async function handleToolCall(name, args = {}) {
         }
       }
       const tasks = warmCache.tasks;
+      const orchSummary = buildCompactOrchSummary();
       const summaryText = tasks?.counts
         ? `Context Inspector v${version} opened: ${tasks.counts.running} running task(s), ${tasks.counts.unread} unread completed conversation(s).`
         : `Context Inspector v${version} dashboard opened.`;
@@ -445,7 +1034,8 @@ async function handleToolCall(name, args = {}) {
         initialTab: args.tab || 'overview',
         version,
         preset,
-        tasks: tasks || null,
+        tasks: tasks ? { ...tasks, orchSummary } : null,
+        orchSummary,
         heatmap: warmCache.heatmap || null,
         accounts: warmCache.accounts || null,
         unlockStatus: warmCache.unlockStatus || null
@@ -458,7 +1048,11 @@ async function handleToolCall(name, args = {}) {
 
     case 'app_get_tasks': {
       const data = await fetchTasksPayload(args.sessionLimit || 60);
-      return toolOk(`Tasks: ${data.counts.running} running, ${data.counts.unread} unread.`, data);
+      const orchSummary = buildCompactOrchSummary();
+      return toolOk(`Tasks: ${data.counts.running} running, ${data.counts.unread} unread.`, {
+        ...data,
+        orchSummary
+      });
     }
 
     case 'app_mark_task_read': {
@@ -666,16 +1260,6 @@ async function handleToolCall(name, args = {}) {
         warmCache.unlockStatus = null;
         return toolOk(result.success ? 'Unlock applied.' : (result.message || 'Unlock failed'), result);
       }
-      if (action === 'env') {
-        const value = args.value == null ? null : String(args.value);
-        const result = (await callSidecarApi('/api/context/env', {
-          method: 'POST',
-          body: { value },
-          timeoutMs: 5000
-        })) || setAutoCompactOverride(value);
-        warmCache.unlockStatus = null;
-        return toolOk(result.message || (result.success ? 'Env override written.' : 'Env override failed'), result);
-      }
       if (action === 'assessor') {
         const disabled = Boolean(args.disabled);
         const result = (await callSidecarApi('/api/context/assessor', {
@@ -685,6 +1269,16 @@ async function handleToolCall(name, args = {}) {
         })) || await setAssessorDisabled(disabled, args.target || 'all');
         warmCache.unlockStatus = null;
         return toolOk(result.success ? (disabled ? 'Command assessor disabled.' : 'Command assessor restored.') : (result.message || 'Assessor toggle failed'), result);
+      }
+      if (action === 'env') {
+        const value = args.value == null ? null : String(args.value);
+        const result = (await callSidecarApi('/api/context/env', {
+          method: 'POST',
+          body: { value },
+          timeoutMs: 5000
+        })) || setAutoCompactOverride(value);
+        warmCache.unlockStatus = null;
+        return toolOk(result.message || (result.success ? 'Env override written.' : 'Env override failed'), result);
       }
       if (action === 'restore') {
         const result = (await callSidecarApi('/api/context/restore', {
@@ -710,6 +1304,183 @@ async function handleToolCall(name, args = {}) {
         return toolOk(result.message || 'Update applied.', result);
       }
       return toolError(`Unsupported update action: ${action}`);
+    }
+
+    case 'app_orch_get_board': {
+      try {
+        const data = await buildReconciledOrchBoard({
+          workspaceRoot: args.workspaceRoot || '',
+          sinceVersion: args.sinceVersion ?? null,
+          sinceTelemetrySig: args.sinceTelemetrySig || '',
+          includeArchived: Boolean(args.includeArchived)
+        });
+        const msg = data.unchanged
+          ? `Board unchanged at rev ${data.version}.`
+          : `Orchestration board rev ${data.version}: ${data.counts?.total || 0} active tasks.`;
+        return toolOk(msg, data);
+      } catch (err) {
+        return toolError(err.message);
+      }
+    }
+
+    case 'app_orch_mutate_task': {
+      try {
+        const action = String(args.action || '');
+        const ws = args.workspaceRoot || '';
+        let result = null;
+        switch (action) {
+          case 'create':
+            result = { task: createTask(ws, { ...args, author: args.author || 'user' }) };
+            break;
+          case 'update':
+          case 'move':
+            result = updateTask(ws, args.taskId, args, { author: args.author || 'user', approvedByUser: Boolean(args.force) });
+            break;
+          case 'approve':
+            result = { task: approveTask(ws, args.taskId, { note: args.note || '' }) };
+            break;
+          case 'reject':
+            result = { task: rejectTask(ws, args.taskId, { reason: args.reason || '', targetStatus: args.status || 'todo' }) };
+            break;
+          case 'requeue':
+            result = { task: requeueTask(ws, args.taskId) };
+            break;
+          case 'delete':
+            result = deleteTask(ws, args.taskId);
+            break;
+          case 'add_comment':
+            result = { task: addComment(ws, { taskId: args.taskId, kind: args.kind || 'note', author: args.author || 'user', body: args.body }) };
+            break;
+          case 'add_attachment':
+            result = { task: addAttachment(ws, { taskId: args.taskId, filename: args.filename, mimeType: args.mimeType, base64Data: args.base64Data }) };
+            break;
+          case 'get_detail':
+            result = { task: getTaskDetail(ws, args.taskId) };
+            return toolOk('Task detail loaded.', result);
+          case 'set_mode':
+            result = setBoardMode(ws, { mode: args.mode, maxConcurrency: args.maxConcurrency });
+            break;
+          case 'create_from_followup': {
+            const parentTask = getTaskDetail(ws, args.taskId);
+            const idx = Number(args.followupIndex);
+            const item = (parentTask.followups || [])[idx] || {};
+            const title = String(args.title || item.title || '').trim();
+            if (!title) return toolError('未找到有效的后续任务建议');
+            result = {
+              task: createTask(ws, {
+                parentId: parentTask.parentId || parentTask.id,
+                title,
+                description: item.description || `源自任务 ${parentTask.id} 的后续建议`,
+                taskType: item.taskType || 'feature',
+                priority: item.priority || 'P2',
+                scope: item.scope || parentTask.scope || [],
+                verificationCmd: item.verificationCmd || '',
+                acceptanceCriteria: item.acceptanceCriteria || `完成 ${title}`,
+                dependsOn: [parentTask.id],
+                author: 'user'
+              })
+            };
+            break;
+          }
+          default:
+            return toolError(`Unsupported app_orch_mutate_task action: ${action}`);
+        }
+        const board = await buildReconciledOrchBoard({
+          workspaceRoot: ws,
+          includeArchived: Boolean(args.includeArchived) || action === 'delete'
+        });
+        return toolOk(`Mutation ${action} completed.`, { ...result, board });
+      } catch (err) {
+        return toolError(err.message);
+      }
+    }
+
+    case 'app_orch_product_tree': {
+      try {
+        const action = String(args.action || 'get');
+        const ws = args.workspaceRoot || '';
+        if (action === 'get') {
+          const data = getProductTree(ws);
+          return toolOk(`Product tree loaded (${data.stats.total} features).`, data);
+        }
+        if (action === 'save') {
+          const data = saveProductTree(ws, { tree: args.tree, rawYaml: args.rawYaml });
+          return toolOk('Product tree saved to product.yaml.', data);
+        }
+        if (action === 'spawn_epic') {
+          const res = spawnEpicFromFeature(ws, args.featureId);
+          const board = await buildReconciledOrchBoard({ workspaceRoot: ws, includeArchived: true });
+          return toolOk(res.alreadyLinked ? `Already linked to ${res.epicId}` : `Created Epic ${res.epicId}`, { ...res, board });
+        }
+        return toolError(`Unsupported product tree action: ${action}`);
+      } catch (err) {
+        return toolError(err.message);
+      }
+    }
+
+    case 'orch_poll': {
+      try {
+        const data = pollOrchestrator(args.workspaceRoot || '');
+        const summary = `Mode=${data.mode}, parallelBatch=${data.parallelBatch.length}, inProgress=${data.inProgress.length}, reviewPending=${data.reviewPending.length}`;
+        return toolOk(summary, data);
+      } catch (err) {
+        return toolError(err.message);
+      }
+    }
+
+    case 'orch_decompose': {
+      try {
+        const data = decomposeTasks(args.workspaceRoot || '', {
+          epic: args.epic,
+          tasks: args.tasks,
+          parentId: args.parentId || ''
+        });
+        return toolOk(`Decomposed ${data.createdIds.length} task(s): ${data.createdIds.join(', ')}`, data);
+      } catch (err) {
+        return toolError(err.message);
+      }
+    }
+
+    case 'orch_update': {
+      try {
+        const { force: _ignoredForce, ...safePatch } = args || {};
+        const res = updateTask(args.workspaceRoot || '', args.taskId, safePatch, { author: args.author || 'agent' });
+        const msg = res.heldForReview
+          ? `Task ${args.taskId} held at review (supervised mode, scope locked pending user approval).`
+          : `Task ${args.taskId} updated to ${res.task.status}.`;
+        return toolOk(msg, res);
+      } catch (err) {
+        return toolError(err.message);
+      }
+    }
+
+    case 'orch_comment': {
+      try {
+        const task = addComment(args.workspaceRoot || '', {
+          taskId: args.taskId,
+          kind: args.kind || 'note',
+          author: args.author || 'agent',
+          body: args.body
+        });
+        return toolOk(`Comment (${args.kind || 'note'}) added to ${args.taskId}.`, { task });
+      } catch (err) {
+        return toolError(err.message);
+      }
+    }
+
+    case 'orch_assign_subagent': {
+      try {
+        const res = assignSubagent(args.workspaceRoot || '', {
+          taskId: args.taskId,
+          subagentId: args.subagentId,
+          role: args.role || '',
+          worktreeBranch: args.worktreeBranch || 'branch',
+          startRunning: args.startRunning !== false
+        });
+        return toolOk(`Assigned subagent ${args.subagentId} to ${args.taskId}.`, res);
+      } catch (err) {
+        return toolError(err.message);
+      }
     }
 
     default:
@@ -843,9 +1614,13 @@ rl.on('line', (line) => {
   handleMessage(parsed).catch(() => {});
 });
 
+// Pre-warm Google Fonts CSS disk cache in background if missing/expired (non-blocking)
+getGoogleFontsCssForHtml();
+
+// Delay initial warm snapshot slightly so Sidecar finishes listening first and we reuse its cache
 const warmupTimer = setTimeout(() => {
   refreshWarmSnapshot().catch(() => {});
-}, 600);
+}, 1800);
 warmupTimer.unref();
 
 // Refresh warm cache only while the dashboard has been active recently (zero idle polling)

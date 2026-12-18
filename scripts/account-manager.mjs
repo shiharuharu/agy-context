@@ -2623,7 +2623,56 @@ function collectAntigravityPids() {
 }
 
 /**
- * Spawns a zero-temp-file detached pure-Node helper that stops Antigravity cleanly
+ * Resolves a standalone Node.js binary outside Antigravity's Electron executable.
+ * Sidecar runs inside `Antigravity.exe` (`ELECTRON_RUN_AS_NODE=1`), so spawning
+ * `process.execPath` via WMI drops `ELECTRON_RUN_AS_NODE` and would also be killed
+ * by `taskkill /F /IM Antigravity.exe`.
+ * @returns {string|null}
+ */
+function resolveStandaloneNodeExecutable() {
+  const execBase = path.basename(process.execPath || '').toLowerCase();
+  if (!process.versions?.electron && (execBase === 'node.exe' || execBase === 'node')) {
+    return process.execPath;
+  }
+
+  if (process.platform === 'win32') {
+    const sys32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+    const whereExe = path.join(sys32, 'where.exe');
+    try {
+      const out = cp.execFileSync(whereExe, ['node'], { encoding: 'utf8', timeout: 2500, windowsHide: true });
+      for (const rawLine of out.split(/\r?\n/)) {
+        const candidate = rawLine.trim();
+        if (!candidate) continue;
+        const lower = candidate.toLowerCase();
+        if (lower.endsWith('.exe') && !lower.includes('antigravity') && fs.existsSync(candidate)) {
+          return candidate;
+        }
+      }
+    } catch {}
+
+    const candidates = [
+      path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe'),
+      path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'nodejs', 'node.exe'),
+      path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'nodejs', 'node.exe')
+    ];
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return c;
+    }
+    return null;
+  }
+
+  try {
+    const out = cp.execFileSync('which', ['node'], { encoding: 'utf8', timeout: 2500 }).trim();
+    if (out && !out.toLowerCase().includes('antigravity') && fs.existsSync(out)) return out;
+  } catch {}
+  for (const c of ['/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node']) {
+    if (fs.existsSync(c)) return c;
+  }
+  return null;
+}
+
+/**
+ * Spawns a zero-temp-file detached helper that stops Antigravity cleanly
  * and relaunches it outside the host process tree.
  * @returns {{ success: boolean, restarting?: boolean, launchMethod?: string, wmiError?: string, executablePath?: string, error?: string }}
  */
@@ -2641,49 +2690,99 @@ export function restartAntigravityApp() {
 
   if (process.platform === 'win32') {
     const psExe = getWindowsPowerShellExe();
-    const cfgB64 = Buffer.from(JSON.stringify({ exePath, logPath }), 'utf8').toString('base64');
+    const nodeExe = resolveStandaloneNodeExecutable();
+    const cfgJson = JSON.stringify({ exePath, logPath });
 
-    const winWorker = `
-      const fs = require('fs');
-      const path = require('path');
-      const cp = require('child_process');
-      const cfgArg = process.argv.find(a => a.startsWith('--agy-cfg=')) || '';
-      const cfg = JSON.parse(Buffer.from(cfgArg.slice(10), 'base64').toString('utf8'));
-      const sleep = ms => new Promise(r => setTimeout(r, ms));
-      const alive = () => {
-        for (const img of ['Antigravity.exe', 'language_server.exe', 'language_server_windows_x64.exe']) {
+    let cmdLine;
+    let fallbackSpawn;
+    let methodPrefix;
+
+    if (nodeExe) {
+      const winWorker = `
+        const fs = require('fs');
+        const path = require('path');
+        const cp = require('child_process');
+        const cfg = ${cfgJson};
+        const sys32 = path.join(process.env.SystemRoot || 'C:\\\\Windows', 'System32');
+        const taskkillExe = path.join(sys32, 'taskkill.exe');
+        const tasklistExe = path.join(sys32, 'tasklist.exe');
+        const targetImgs = ['antigravity.exe', 'language_server.exe', 'language_server_windows_x64.exe'];
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const alive = () => {
           try {
-            const out = cp.execFileSync('tasklist.exe', ['/NH', '/FI', 'IMAGENAME eq ' + img], { encoding: 'utf8', windowsHide: true, timeout: 2500 });
-            if (out.toLowerCase().includes(img.toLowerCase())) return true;
+            const out = cp.execFileSync(tasklistExe, ['/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: 3000 }).toLowerCase();
+            return targetImgs.some(img => out.includes('"' + img + '"'));
           } catch {}
-        }
-        return false;
-      };
-      (async () => {
-        const logs = ['[' + new Date().toISOString() + '] win32 restart start: ' + cfg.exePath];
-        await sleep(500);
-        try { cp.execFileSync('taskkill.exe', ['/IM', 'Antigravity.exe'], { stdio: 'ignore', windowsHide: true, timeout: 4000 }); } catch {}
-        for (let i = 0; i < 15; i++) {
-          if (!alive()) break;
-          if (i >= 4) {
-            for (const img of ['Antigravity.exe', 'language_server.exe', 'language_server_windows_x64.exe']) {
-              try { cp.execFileSync('taskkill.exe', ['/F', '/IM', img], { stdio: 'ignore', windowsHide: true, timeout: 2500 }); } catch {}
+          return false;
+        };
+        (async () => {
+          const logs = ['[' + new Date().toISOString() + '] win32 restart start (node): ' + cfg.exePath];
+          try { fs.writeFileSync(cfg.logPath, logs.join('\\n') + '\\n', 'utf8'); } catch {}
+          await sleep(400);
+          try { cp.execFileSync(taskkillExe, ['/IM', 'Antigravity.exe'], { stdio: 'ignore', windowsHide: true, timeout: 3000 }); } catch {}
+          for (let i = 0; i < 15; i++) {
+            if (!alive()) break;
+            if (i >= 2) {
+              for (const img of ['Antigravity.exe', 'language_server.exe', 'language_server_windows_x64.exe']) {
+                try { cp.execFileSync(taskkillExe, ['/F', '/IM', img], { stdio: 'ignore', windowsHide: true, timeout: 2500 }); } catch {}
+              }
             }
+            await sleep(250);
           }
-          await sleep(300);
-        }
-        await sleep(450);
-        const child = cp.spawn(cfg.exePath, [], { detached: true, stdio: 'ignore', cwd: path.dirname(cfg.exePath) });
-        child.unref();
-        logs.push('[' + new Date().toISOString() + '] spawned pid=' + (child.pid || 'unknown'));
-        try { fs.writeFileSync(cfg.logPath, logs.join('\\n') + '\\n', 'utf8'); } catch {}
-      })().catch(err => {
-        try { fs.writeFileSync(cfg.logPath, 'win32 restart failed: ' + (err && err.stack || err) + '\\n', 'utf8'); } catch {}
-      });
-    `;
+          await sleep(350);
+          const child = cp.spawn(cfg.exePath, [], { detached: true, stdio: 'ignore', cwd: path.dirname(cfg.exePath) });
+          child.unref();
+          logs.push('[' + new Date().toISOString() + '] spawned pid=' + (child.pid || 'unknown'));
+          try { fs.writeFileSync(cfg.logPath, logs.join('\\n') + '\\n', 'utf8'); } catch {}
+        })().catch(err => {
+          try { fs.writeFileSync(cfg.logPath, 'win32 restart failed: ' + (err && err.stack || err) + '\\n', 'utf8'); } catch {}
+        });
+      `;
 
-    const workerB64 = Buffer.from(winWorker, 'utf8').toString('base64');
-    const cmdLine = `"${process.execPath}" -e "eval(Buffer.from('${workerB64}','base64').toString())" --agy-cfg=${cfgB64}`;
+      const workerB64 = Buffer.from(winWorker, 'utf8').toString('base64');
+      const inlineEval = `eval(Buffer.from('${workerB64}','base64').toString())`;
+      cmdLine = `"${nodeExe}" -e "${inlineEval}"`;
+      fallbackSpawn = () => cp.spawn(nodeExe, ['-e', inlineEval], { detached: true, stdio: 'ignore', windowsHide: true });
+      methodPrefix = 'node';
+    } else {
+      const psEsc = (s) => String(s).replace(/'/g, "''");
+      const psWorker = [
+        `$exe = '${psEsc(exePath)}'`,
+        `$log = '${psEsc(logPath)}'`,
+        `$sysRoot = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\\Windows' }`,
+        `$sys32 = Join-Path $sysRoot 'System32'`,
+        `$tk = Join-Path $sys32 'taskkill.exe'`,
+        `$lines = [System.Collections.Generic.List[string]]::new()`,
+        `$lines.Add("[" + (Get-Date).ToUniversalTime().ToString('o') + "] win32 restart start (ps): $exe")`,
+        `try { Set-Content -Path $log -Value $lines -Encoding UTF8 } catch {}`,
+        `Start-Sleep -Milliseconds 400`,
+        `try { & $tk /IM Antigravity.exe 2>$null | Out-Null } catch {}`,
+        `$names = @('Antigravity', 'language_server', 'language_server_windows_x64')`,
+        `for ($i = 0; $i -lt 15; $i++) {`,
+        `  $procs = Get-Process -Name $names -ErrorAction SilentlyContinue`,
+        `  if (-not $procs) { break }`,
+        `  if ($i -ge 2) {`,
+        `    foreach ($img in @('Antigravity.exe', 'language_server.exe', 'language_server_windows_x64.exe')) {`,
+        `      try { & $tk /F /IM $img 2>$null | Out-Null } catch {}`,
+        `    }`,
+        `  }`,
+        `  Start-Sleep -Milliseconds 250`,
+        `}`,
+        `Start-Sleep -Milliseconds 350`,
+        `$p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru`,
+        `$lines.Add("[" + (Get-Date).ToUniversalTime().ToString('o') + "] spawned pid=" + ($p.Id))`,
+        `try { Set-Content -Path $log -Value $lines -Encoding UTF8 } catch {}`
+      ].join('\n');
+      const psWorkerB64 = Buffer.from(psWorker, 'utf16le').toString('base64');
+      cmdLine = `"${psExe}" -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${psWorkerB64}`;
+      fallbackSpawn = () => cp.spawn(
+        psExe,
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', psWorkerB64],
+        { detached: true, stdio: 'ignore', windowsHide: true }
+      );
+      methodPrefix = 'ps';
+    }
+
     const escapedCmd = cmdLine.replace(/'/g, "''");
 
     // Spawn via WMI Win32_Process so the restart helper runs in Session 1 outside Antigravity's Job Object
@@ -2702,17 +2801,13 @@ export function restartAntigravityApp() {
     }
 
     if (!wmiLaunched) {
-      const child = cp.spawn(
-        process.execPath,
-        ['-e', `eval(Buffer.from('${workerB64}','base64').toString())`, `--agy-cfg=${cfgB64}`],
-        { detached: true, stdio: 'ignore', windowsHide: true }
-      );
+      const child = fallbackSpawn();
       child.unref();
     }
     return {
       success: true,
       restarting: true,
-      launchMethod: wmiLaunched ? 'wmi-node' : 'node-detached',
+      launchMethod: wmiLaunched ? `wmi-${methodPrefix}` : `${methodPrefix}-detached`,
       ...(wmiError ? { wmiError } : {}),
       executablePath: exePath
     };
@@ -2720,6 +2815,8 @@ export function restartAntigravityApp() {
 
   if (process.platform === 'darwin') {
     const targetPids = collectAntigravityPids();
+    const standaloneNode = resolveStandaloneNodeExecutable();
+    const workerExec = standaloneNode || process.execPath;
     const darwinWorker = `
       const fs = require('fs');
       const cp = require('child_process');
@@ -2783,15 +2880,19 @@ export function restartAntigravityApp() {
       });
     `;
 
-    const child = cp.spawn(process.execPath, ['-e', darwinWorker], {
+    const env = {
+      ...process.env,
+      AGY_RESTART_EXE: exePath,
+      AGY_RESTART_PIDS: targetPids.join(','),
+      AGY_RESTART_LOG: logPath
+    };
+    if (standaloneNode) delete env.ELECTRON_RUN_AS_NODE;
+    else env.ELECTRON_RUN_AS_NODE = '1';
+
+    const child = cp.spawn(workerExec, ['-e', darwinWorker], {
       detached: true,
       stdio: 'ignore',
-      env: {
-        ...process.env,
-        AGY_RESTART_EXE: exePath,
-        AGY_RESTART_PIDS: targetPids.join(','),
-        AGY_RESTART_LOG: logPath
-      }
+      env
     });
     child.unref();
     return { success: true, restarting: true, launchMethod: 'node-detached', executablePath: exePath };
@@ -2799,6 +2900,8 @@ export function restartAntigravityApp() {
 
   if (process.platform === 'linux') {
     const targetPids = collectAntigravityPids();
+    const standaloneNode = resolveStandaloneNodeExecutable();
+    const workerExec = standaloneNode || process.execPath;
     const linuxWorker = `
       const fs = require('fs');
       const cp = require('child_process');
@@ -2856,13 +2959,15 @@ export function restartAntigravityApp() {
       AGY_RESTART_PIDS: targetPids.join(','),
       AGY_RESTART_LOG: logPath
     };
+    if (standaloneNode) delete env.ELECTRON_RUN_AS_NODE;
+    else env.ELECTRON_RUN_AS_NODE = '1';
     let launchMethod = 'node-detached';
     try {
-      const child = cp.spawn('setsid', [process.execPath, '-e', linuxWorker], { detached: true, stdio: 'ignore', env });
+      const child = cp.spawn('setsid', [workerExec, '-e', linuxWorker], { detached: true, stdio: 'ignore', env });
       child.unref();
       launchMethod = 'setsid-node';
     } catch {
-      const child = cp.spawn(process.execPath, ['-e', linuxWorker], { detached: true, stdio: 'ignore', env });
+      const child = cp.spawn(workerExec, ['-e', linuxWorker], { detached: true, stdio: 'ignore', env });
       child.unref();
     }
     return { success: true, restarting: true, launchMethod, executablePath: exePath };

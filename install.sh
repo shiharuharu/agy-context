@@ -48,7 +48,7 @@ if [ -f "${SCRIPT_DIR}/scripts/build-mcp-app.mjs" ] && [ -d "${SCRIPT_DIR}/mcp-a
   if [ ! -f "${DASH_OUT}" ]; then
     NEEDS_BUILD=1
   else
-    for src_file in "${SCRIPT_DIR}/mcp-app/src/"* "${SCRIPT_DIR}/assets/theme.css" "${SCRIPT_DIR}/mcp-app/vendor/ext-apps-lite.mjs"; do
+    for src_file in "${SCRIPT_DIR}/mcp-app/src/"* "${SCRIPT_DIR}/mcp-app/src/modules/"* "${SCRIPT_DIR}/assets/theme.css" "${SCRIPT_DIR}/mcp-app/vendor/ext-apps-lite.mjs"; do
       if [ -f "${src_file}" ] && [ "${src_file}" -nt "${DASH_OUT}" ]; then
         NEEDS_BUILD=1
         break
@@ -64,11 +64,13 @@ fi
 if [ "${SCRIPT_DIR}" != "${TARGET_PLUGIN_DIR}" ]; then
   mkdir -p "${TARGET_PLUGIN_DIR}/assets" \
            "${TARGET_PLUGIN_DIR}/mcp-app" \
+           "${TARGET_PLUGIN_DIR}/rules" \
            "${TARGET_PLUGIN_DIR}/scripts" \
+           "${TARGET_PLUGIN_DIR}/skills/agy-task-loop" \
            "${TARGET_PLUGIN_DIR}/sidecars/context-panel"
 
   # Copy top-level manifests, docs & lifecycle scripts
-  for f in plugin.json mcp_config.json LICENSE README.md install.sh install.ps1 uninstall.sh uninstall.ps1; do
+  for f in plugin.json mcp_config.json LICENSE README.md README_EN.md GUIDE.md install.sh install.ps1 uninstall.sh uninstall.ps1; do
     if [ -f "${SCRIPT_DIR}/${f}" ]; then
       cp -f "${SCRIPT_DIR}/${f}" "${TARGET_PLUGIN_DIR}/${f}"
     fi
@@ -105,9 +107,16 @@ if [ "${SCRIPT_DIR}" != "${TARGET_PLUGIN_DIR}" ]; then
     cp -f "${f}" "${TARGET_PLUGIN_DIR}/scripts/${base}"
   done
 
+  # Copy rules & skills
+  if [ -d "${SCRIPT_DIR}/rules" ]; then
+    cp -Rf "${SCRIPT_DIR}/rules/." "${TARGET_PLUGIN_DIR}/rules/"
+  fi
+  if [ -d "${SCRIPT_DIR}/skills" ]; then
+    cp -Rf "${SCRIPT_DIR}/skills/." "${TARGET_PLUGIN_DIR}/skills/"
+  fi
+
   # Remove obsolete / dev-only leftovers from older installations
   rm -rf "${TARGET_PLUGIN_DIR}/sidecars/context-panel/scripts" \
-         "${TARGET_PLUGIN_DIR}/rules" \
          "${TARGET_PLUGIN_DIR}/scripts/__pycache__" \
          "${TARGET_PLUGIN_DIR}/scripts/build-artifact.mjs" \
          "${TARGET_PLUGIN_DIR}/scripts/build-mcp-app.mjs" \
@@ -116,12 +125,12 @@ if [ "${SCRIPT_DIR}" != "${TARGET_PLUGIN_DIR}" ]; then
          "${TARGET_PLUGIN_DIR}/mcp-app/vendor" \
          "${TARGET_PLUGIN_DIR}/assets/preview.jpg" \
          "${TARGET_PLUGIN_DIR}/assets/preview-modal.jpg" \
-         "${TARGET_PLUGIN_DIR}/assets/logo.png"
+         "${TARGET_PLUGIN_DIR}/assets/logo.png" \
+         "${TARGET_PLUGIN_DIR}/assets/logo-readme.svg"
 
   echo "      [OK] Lean runtime plugin bundle installed to: ${TARGET_PLUGIN_DIR}"
 else
   rm -rf "${TARGET_PLUGIN_DIR}/sidecars/context-panel/scripts" \
-         "${TARGET_PLUGIN_DIR}/rules" \
          "${TARGET_PLUGIN_DIR}/scripts/__pycache__"
   echo "      [OK] Plugin directory is current location (${TARGET_PLUGIN_DIR})"
 fi

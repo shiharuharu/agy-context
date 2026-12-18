@@ -1,7 +1,7 @@
 # Antigravity Context & Token Inspector (`agy-context`)
 
 <p align="center">
-  <img src="assets/logo.svg" alt="agy-context Logo" width="96" height="96" style="vertical-align: middle;">
+  <img src="assets/logo-readme.svg" alt="agy-context Logo" width="96" height="96" style="vertical-align: middle;">
 </p>
 
 <p align="center">
@@ -12,18 +12,15 @@
   <a href="https://github.com/q1uuuu/agy-context"><img src="https://img.shields.io/badge/Node.js-%3E%3D18.0-339933.svg?logo=node.js" alt="Node.js"></a>
 </p>
 
-专为 **Google Antigravity** 打造的高性能上下文深度诊断、多任务进度实时追踪、Token 账单大盘与上下文窗口解锁插件。
+<p align="center">
+  <b>简体中文</b> | <a href="README_EN.md">English</a> · <a href="GUIDE.md">📖 使用说明书 (Guide)</a>
+</p>
+
+专为 **Google Antigravity** 打造的高性能上下文深度诊断、多任务进度实时追踪、Multi-Agent 任务编排看板、Token 账单大盘与上下文窗口解锁插件。
 
 双核驱动设计：
-1. **左侧边栏全屏大看板（MCP App）**：365 天活跃热力图、多任务多会话实时追踪与未读进度通知、全局 Token 与模型费用多维穿透、多账号额度矩阵与快照切换、桌面/CLI 上下文窗口一键解锁。
+1. **左侧边栏全屏大看板（MCP App）**：365 天活跃热力图、多任务实时监控 + 4 列编排看板（DAG 依赖图、`product.yaml` 产品树、监督/自主模式、零 Token `fs.watch` 唤醒）、全局 Token 与模型费用多维穿透、多账号额度矩阵与快照切换、桌面/CLI 上下文窗口一键解锁。
 2. **右侧辅助栏（Auxiliary Pane Sidecar）**：常驻运行，零提示词开销，精准诊断当前会话的上下文占用、三维/四维构成分布、轮次演进增长曲线与压缩裁剪标记。
-
----
-
-> ### English Overview
-> **Antigravity Context & Token Inspector** (`agy-context`) is a zero-prompt-overhead diagnostic and management suite engineered for Google Antigravity. It features a dual-surface architecture:
-> - **Full-Page MCP App Dashboard (Left Sidebar)**: 365-day activity commit-style heatmap, real-time multi-task and subagent Kanban monitor with unread progress tracking, global multi-interval token & cost analytics aligned with OpenRouter rates, multi-account snapshot & quota matrix, and cross-platform context window unlocker.
-> - **Auxiliary Pane Sidecar (Right Sidebar)**: Single-session context inspector with official Language Server telemetry, streaming performance stats (TTFT / throughput), step-by-step context velocity curve with peak/compaction events, and one-click in-place OTA updates.
 
 ---
 
@@ -96,9 +93,10 @@
 * **365 天活跃热力图 (Activity Heatmap)**：
   - 自动扫描本机全部会话归档库，绘制 GitHub 风格的 365 天单色热力格，实时统计连续活跃天数、最长连续天数、活跃日均消耗与年度总 Token。
   - 鼠标悬停任意格子可查看当日生成次数、输入/输出 Token、Prompt 缓存命中率与核算费用。
-* **多任务监控看板 (Multi-Task Monitor Kanban)**：
-  - 实时抓取所有正在运行的任务会话、当前执行步骤（`steps`）、当前聚焦目标（`focus`）、子代理并发（`subagents`）及单会话预估费用。
-  - 独立「已完成·待查收」列，直观呈现已执行完毕但尚未审阅的会话，支持一键「跳转会话」或「标为已读」。
+* **多任务监控与编排看板 (Multi-Task Monitor & Orchestrator)**：
+  - **实时监控**：实时抓取所有正在运行的任务会话、当前执行步骤（`steps`）、当前聚焦目标（`focus`）、子代理并发（`subagents`）及单会话预估费用；独立「已完成·待查收」列支持一键「跳转会话」或「标为已读」。
+  - **编排看板与 DAG 依赖图**：基于零外部编译依赖的 `node:sqlite` 项目级任务库（`.agents/agy-orchestrator/tasks.sqlite`），支持待执行 / 执行中 / 待查收 / 已完成（≤5 天）四列拖拽与归档抽屉、DAG 环检测、文件 `scope` 冲突规避、`UI 设计 → 实现` 强制拆分、前置验证门禁、默认**监督模式**（待审锁定文件并需人工批准，支持一键切换自主模式）、Walkthrough 底部 3 条一键建卡、剪贴板截图附件、Git 化 `.agents/product.yaml` 产品树以及 `orch-watch.mjs` 零 Token 本地监听唤醒。
+  - **双态自动对账**：将编排卡片与原生会话遥测内存合流，自动检测停止超 2 分钟的异常中断会话（`⚠️ 会话已中断`），支持一键跳转会话、上下文诊断或重新派发。
 * **多时间维度全局用量分析 (Analytics)**：
   - 支持 **今天 / 昨天 / 近 3 天 / 近 7 天 / 近 30 天 / 自定义区间** 归档查询。
   - 8 项核心指标看板：总 Token、输入、输出、Prompt 缓存命中率、预估费用、首字延迟 (TTFT)、正文速度 (tok/s) 与平均输入规模。

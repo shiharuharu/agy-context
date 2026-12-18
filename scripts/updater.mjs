@@ -307,6 +307,7 @@ function copyDirSync(src, dest, { runtimeOnly = false, relBase = '' } = {}) {
     'assets/preview.jpg',
     'assets/preview-modal.jpg',
     'assets/logo.png',
+    'assets/logo-readme.svg',
     'scripts/build-artifact.mjs',
     'scripts/build-mcp-app.mjs'
   ]);
@@ -628,132 +629,142 @@ export async function reloadPluginServices({ mode = 'restart', waitForSidecarMs 
  * @param {{ allowSelfRespawn?: boolean }} [options]
  * @returns {Promise<{success: boolean, message: string, oldVersion: string, newVersion: string}>}
  */
+let updateInFlight = false;
+
 export async function applyOneClickUpdate(onProgress = () => {}, { allowSelfRespawn = true } = {}) {
-  const currentVersion = getLocalVersion();
-  const updateInfo = await checkForUpdates();
-
-  if (!updateInfo.downloadUrl) {
-    throw new Error('未找到有效的更新包下载地址');
+  if (updateInFlight) {
+    throw new Error('当前已有升级任务正在执行，请勿重复操作');
   }
+  updateInFlight = true;
 
-  const tmpDir = path.join(PLUGIN_ROOT, '.update_tmp');
+  // Use a unique per-run directory under system temp so Antigravity's plugin watcher
+  // never holds handles inside our working dir and Windows DELETE_PENDING paths never collide.
+  const tmpDir = path.join(os.tmpdir(), `agy-context-update-${process.pid}-${Date.now()}`);
   const zipPath = path.join(tmpDir, 'package.zip');
   const extractDir = path.join(tmpDir, 'extracted');
   const backupDir = path.join(tmpDir, 'backup');
 
-  // Prepare clean working dir
-  if (fs.existsSync(tmpDir)) {
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) {}
-  }
-  fs.mkdirSync(tmpDir, { recursive: true });
-
-  // 1. Download (official GitHub HTTPS only — never route privileged plugin code through unverified proxies)
-  onProgress({ stage: 'downloading', percent: 10, message: '正在从 GitHub 下载最新版本...' });
   try {
-    await downloadFile(updateInfo.downloadUrl, zipPath, p => {
-      onProgress({ stage: 'downloading', percent: Math.round(10 + p * 0.5), message: `下载中 (${p}%)...` });
-    });
-  } catch (err) {
-    throw new Error(`下载更新失败: ${err.message}（可手动前往 ${updateInfo.htmlUrl} 下载）`);
-  }
+    const currentVersion = getLocalVersion();
+    const updateInfo = await checkForUpdates();
 
-  // 2. Extract
-  onProgress({ stage: 'extracting', percent: 65, message: '正在解压并校验安装包...' });
-  extractArchive(zipPath, extractDir);
-
-  // Locate extracted source directory (skip top-level wrapper if exists)
-  let sourceDir = extractDir;
-  const items = fs.readdirSync(extractDir);
-  for (const item of items) {
-    const candidate = path.join(extractDir, item);
-    if (fs.statSync(candidate).isDirectory() && fs.existsSync(path.join(candidate, 'plugin.json'))) {
-      sourceDir = candidate;
-      break;
+    if (!updateInfo.downloadUrl) {
+      throw new Error('未找到有效的更新包下载地址');
     }
-  }
 
-  if (!fs.existsSync(path.join(sourceDir, 'plugin.json'))) {
-    throw new Error('更新包损坏：未找到核心配置文件 plugin.json');
-  }
+    fs.mkdirSync(tmpDir, { recursive: true });
 
-  // Read new version from extracted bundle
-  const newPluginData = JSON.parse(fs.readFileSync(path.join(sourceDir, 'plugin.json'), 'utf8'));
-  const newVersion = newPluginData.version || updateInfo.latestVersion;
+    // 1. Download (official GitHub HTTPS only — never route privileged plugin code through unverified proxies)
+    onProgress({ stage: 'downloading', percent: 10, message: '正在从 GitHub 下载最新版本...' });
+    try {
+      await downloadFile(updateInfo.downloadUrl, zipPath, p => {
+        onProgress({ stage: 'downloading', percent: Math.round(10 + p * 0.5), message: `下载中 (${p}%)...` });
+      });
+    } catch (err) {
+      throw new Error(`下载更新失败: ${err.message}（可手动前往 ${updateInfo.htmlUrl} 下载）`);
+    }
 
-  // 3. Backup current files
-  onProgress({ stage: 'installing', percent: 80, message: '备份当前版本并原子覆写...' });
-  fs.mkdirSync(backupDir, { recursive: true });
-  const criticalItems = ['scripts', 'sidecars', 'mcp-app', 'assets', 'plugin.json', 'mcp_config.json', 'install.sh', 'install.ps1', 'uninstall.sh', 'uninstall.ps1', 'README.md'];
-  for (const item of criticalItems) {
-    const src = path.join(PLUGIN_ROOT, item);
-    if (fs.existsSync(src)) {
-      const dest = path.join(backupDir, item);
-      if (fs.statSync(src).isDirectory()) {
-        copyDirSync(src, dest);
-      } else {
-        fs.copyFileSync(src, dest);
+    // 2. Extract
+    onProgress({ stage: 'extracting', percent: 65, message: '正在解压并校验安装包...' });
+    extractArchive(zipPath, extractDir);
+
+    // Locate extracted source directory (skip top-level wrapper if exists)
+    let sourceDir = extractDir;
+    const items = fs.readdirSync(extractDir);
+    for (const item of items) {
+      const candidate = path.join(extractDir, item);
+      if (fs.statSync(candidate).isDirectory() && fs.existsSync(path.join(candidate, 'plugin.json'))) {
+        sourceDir = candidate;
+        break;
       }
     }
-  }
 
-  // 4. Overwrite with new files (trim dev-only files when updating an installed runtime bundle)
-  const isDevRepo = fs.existsSync(path.join(PLUGIN_ROOT, '.git'));
-  try {
-    copyDirSync(sourceDir, PLUGIN_ROOT, { runtimeOnly: !isDevRepo });
-  } catch (err) {
-    // Rollback from backup on error
+    if (!fs.existsSync(path.join(sourceDir, 'plugin.json'))) {
+      throw new Error('更新包损坏：未找到核心配置文件 plugin.json');
+    }
+
+    // Read new version from extracted bundle
+    const newPluginData = JSON.parse(fs.readFileSync(path.join(sourceDir, 'plugin.json'), 'utf8'));
+    const newVersion = newPluginData.version || updateInfo.latestVersion;
+
+    // 3. Backup current files
+    onProgress({ stage: 'installing', percent: 80, message: '备份当前版本并原子覆写...' });
+    fs.mkdirSync(backupDir, { recursive: true });
+    const criticalItems = ['scripts', 'sidecars', 'mcp-app', 'assets', 'rules', 'skills', 'plugin.json', 'mcp_config.json', 'install.sh', 'install.ps1', 'uninstall.sh', 'uninstall.ps1', 'README.md', 'README_EN.md', 'GUIDE.md'];
     for (const item of criticalItems) {
-      const bSrc = path.join(backupDir, item);
-      if (fs.existsSync(bSrc)) {
-        const rDest = path.join(PLUGIN_ROOT, item);
-        if (fs.statSync(bSrc).isDirectory()) {
-          copyDirSync(bSrc, rDest);
+      const src = path.join(PLUGIN_ROOT, item);
+      if (fs.existsSync(src)) {
+        const dest = path.join(backupDir, item);
+        if (fs.statSync(src).isDirectory()) {
+          copyDirSync(src, dest);
         } else {
-          fs.copyFileSync(bSrc, rDest);
+          fs.copyFileSync(src, dest);
         }
       }
     }
-    throw new Error(`文件更新失败，已安全回滚: ${err.message}`);
-  }
 
-  // 4.1 Clean obsolete directories & dead files from older versions
-  const obsoletePaths = [
-    'rules',
-    path.join('sidecars', 'context-panel', 'scripts'),
-    path.join('scripts', '__pycache__'),
-    path.join('mcp-app', 'vendor', 'ext-apps.mjs'),
-    path.join('scripts', 'build-artifact.mjs'),
-    path.join('assets', 'logo.png')
-  ];
-  if (!isDevRepo) {
-    obsoletePaths.push(
-      path.join('mcp-app', 'src'),
-      path.join('mcp-app', 'vendor'),
-      path.join('scripts', 'build-mcp-app.mjs'),
-      path.join('assets', 'preview.jpg'),
-      path.join('assets', 'preview-modal.jpg')
-    );
-  }
-  for (const obs of obsoletePaths) {
-    const obsPath = path.join(PLUGIN_ROOT, obs);
-    if (fs.existsSync(obsPath)) {
-      try { fs.rmSync(obsPath, { recursive: true, force: true }); } catch (_) {}
+    // 4. Overwrite with new files (trim dev-only files when updating an installed runtime bundle)
+    const isDevRepo = fs.existsSync(path.join(PLUGIN_ROOT, '.git'));
+    try {
+      copyDirSync(sourceDir, PLUGIN_ROOT, { runtimeOnly: !isDevRepo });
+    } catch (err) {
+      // Rollback from backup on error
+      for (const item of criticalItems) {
+        const bSrc = path.join(backupDir, item);
+        if (fs.existsSync(bSrc)) {
+          const rDest = path.join(PLUGIN_ROOT, item);
+          if (fs.statSync(bSrc).isDirectory()) {
+            copyDirSync(bSrc, rDest);
+          } else {
+            fs.copyFileSync(bSrc, rDest);
+          }
+        }
+      }
+      throw new Error(`文件更新失败，已安全回滚: ${err.message}`);
     }
+
+    // 4.1 Clean obsolete directories & dead files from older versions (including legacy PLUGIN_ROOT/.update_tmp)
+    const obsoletePaths = [
+      '.update_tmp',
+      path.join('sidecars', 'context-panel', 'scripts'),
+      path.join('scripts', '__pycache__'),
+      path.join('mcp-app', 'vendor', 'ext-apps.mjs'),
+      path.join('scripts', 'build-artifact.mjs'),
+      path.join('assets', 'logo.png')
+    ];
+    if (!isDevRepo) {
+      obsoletePaths.push(
+        path.join('mcp-app', 'src'),
+        path.join('mcp-app', 'vendor'),
+        path.join('scripts', 'build-mcp-app.mjs'),
+        path.join('assets', 'preview.jpg'),
+        path.join('assets', 'preview-modal.jpg'),
+        path.join('assets', 'logo-readme.svg')
+      );
+    }
+    for (const obs of obsoletePaths) {
+      const obsPath = path.join(PLUGIN_ROOT, obs);
+      if (fs.existsSync(obsPath)) {
+        try { fs.rmSync(obsPath, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 }); } catch (_) {}
+      }
+    }
+
+    // 5. Trigger Restart
+    onProgress({ stage: 'restarting', percent: 95, message: '正在热重载后台服务...' });
+    setTimeout(() => {
+      restartSidecarService({ allowSelfRespawn }).catch(() => {});
+    }, 800);
+
+    return {
+      success: true,
+      message: `已成功升级至 v${newVersion}`,
+      oldVersion: currentVersion,
+      newVersion
+    };
+  } finally {
+    updateInFlight = false;
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch (_) {}
   }
-
-  // Clean temp directory
-  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) {}
-
-  // 5. Trigger Restart
-  onProgress({ stage: 'restarting', percent: 95, message: '正在热重载后台服务...' });
-  setTimeout(() => {
-    restartSidecarService({ allowSelfRespawn }).catch(() => {});
-  }, 800);
-
-  return {
-    success: true,
-    message: `已成功升级至 v${newVersion}`,
-    oldVersion: currentVersion,
-    newVersion
-  };
 }

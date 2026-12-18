@@ -5,18 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>Antigravity Context Inspector</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:ital,wght@0,400..700;1,400..700&family=Google+Sans+Code:ital,wght@0,300..800;1,300..800&family=Google+Sans+Flex:ROND,opsz,slnt,wdth,wght@0..100,6..144,-10..0,92..100,100..1000&family=Noto+Sans+SC:wght@400..700&display=swap" rel="stylesheet">
+  <style id="agy-google-fonts">/* __AGY_GOOGLE_FONTS_CSS__ */</style>
   <style>/* __INLINE_CSS__ */</style>
 </head>
 <body>
-  <div id="app-shell" class="shell">
+  <div id="app-shell" class="shell sidebar-collapsed">
     <!-- Left Navigation Sidebar (shadcn/ui Dashboard-01) -->
     <aside class="rail" data-slot="sidebar" aria-label="侧边导航栏">
       <div class="rail-brand" data-slot="sidebar-header">
         <div class="brand-logo">
-          <img src="__AGY_LOGO_DATA_URI__" alt="agy-context logo" />
+          <svg class="brand-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-label="agy-context logo">
+            <path d="M 18.56 18.14 L 13.3 21.18 Q 12 21.93 10.7 21.18 L 4.7 17.72 Q 3.4 16.97 3.4 15.47 L 3.4 8.53 Q 3.4 7.03 4.7 6.28 L 10.7 2.82 Q 12 2.07 13.3 2.82 L 19.3 6.28 Q 20.6 7.03 20.6 8.53 L 20.6 15.69 Q 20.6 16.97 19.5 16.33 L 12.17 12.1" />
+            <path d="M 14.95 15.55 L 12.78 16.8 Q 12 17.25 11.22 16.8 L 8.23 15.08 Q 7.45 14.63 7.45 13.73 L 7.45 10.27 Q 7.45 9.37 8.23 8.92 L 11.22 7.2 Q 12 6.75 12.78 7.2 L 15.77 8.92 Q 16.55 9.37 16.55 10.27 L 16.55 14.63" />
+          </svg>
         </div>
         <div class="brand-meta">
           <div class="brand-title">Context Inspector</div>
@@ -101,7 +103,7 @@
     <div class="workspace">
       <header class="topbar">
         <div class="topbar-left">
-          <button type="button" id="btn-sidebar-toggle" class="btn btn-ghost btn-icon-sm" data-slot="button" data-variant="ghost" data-size="icon-sm" aria-label="折叠或展开侧边栏" aria-expanded="true" title="折叠/展开侧边栏">
+          <button type="button" id="btn-sidebar-toggle" class="btn btn-ghost btn-icon-sm" data-slot="button" data-variant="ghost" data-size="icon-sm" aria-label="折叠或展开侧边栏" aria-expanded="false" data-tip="折叠/展开侧边栏">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
           </button>
           <div role="none" class="separator" data-slot="separator" data-orientation="vertical"></div>
@@ -247,6 +249,7 @@
                   </button>
                 </div>
                 <div class="card-content" data-slot="card-content">
+                  <div id="ov-orch-banner" class="ov-orch-banner" hidden></div>
                   <div id="ov-live-cards" class="ov-live-list"></div>
                 </div>
               </div>
@@ -303,18 +306,29 @@
           </section>
 
           <!-- ================================================= -->
-          <!-- VIEW 2: MULTI-TASK MONITOR KANBAN                 -->
+          <!-- VIEW 2: MULTI-TASK MONITOR & ORCHESTRATION BOARD  -->
           <!-- ================================================= -->
           <section id="view-tasks" class="view-panel" hidden>
-            <div class="toolbar">
-              <div class="row-wrap gap-2">
-                <span class="badge badge-running" data-slot="badge" id="tm-count-running">运行中 0</span>
-                <span class="badge badge-done" data-slot="badge" id="tm-count-unread">已完成未读 0</span>
-                <button type="button" class="info-tip-btn" data-tip="仅追踪运行中与已完成未读会话，开启自动刷新后每 5 秒同步" aria-label="同步说明">
-                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-                </button>
-              </div>
+            <div class="toolbar tm-primary-toolbar">
               <div class="row-wrap gap-3">
+                <div class="tabs-list" role="tablist" data-slot="tabs-list" aria-label="任务看板视图" id="tm-subview-tabs">
+                  <button type="button" role="tab" id="tab-tm-monitor" class="tabs-trigger" data-slot="tabs-trigger" data-tm-subview="monitor" aria-selected="true">实时监控</button>
+                  <button type="button" role="tab" id="tab-tm-board" class="tabs-trigger" data-slot="tabs-trigger" data-tm-subview="board" aria-selected="false">
+                    <span>编排看板</span>
+                    <span id="tm-orch-tab-badge" class="orch-tab-pill" hidden>0</span>
+                  </button>
+                  <button type="button" role="tab" id="tab-tm-dag" class="tabs-trigger" data-slot="tabs-trigger" data-tm-subview="dag" aria-selected="false">DAG 依赖图</button>
+                </div>
+                <div id="tm-monitor-badges" class="row-wrap gap-2">
+                  <span class="badge badge-running" data-slot="badge" id="tm-count-running">运行中 0</span>
+                  <span class="badge badge-done" data-slot="badge" id="tm-count-unread">已完成未读 0</span>
+                  <button type="button" class="info-tip-btn" data-tip="仅追踪运行中与已完成未读会话，开启自动刷新后每 5 秒同步" aria-label="同步说明">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div id="tm-monitor-controls" class="row-wrap gap-3">
                 <div class="field field-horizontal" data-slot="field" data-orientation="horizontal">
                   <input type="checkbox" role="switch" id="tm-autopoll-chk" class="ui-switch" data-slot="switch" checked />
                   <label class="field-label" data-slot="field-label" for="tm-autopoll-chk">自动刷新</label>
@@ -324,10 +338,30 @@
                   <button type="button" id="tm-refresh-btn" class="btn btn-outline btn-sm" data-slot="button" data-variant="outline" data-size="sm">立即刷新</button>
                 </div>
               </div>
+
+              <div id="tm-orch-controls" class="row-wrap gap-2" hidden>
+                <select id="orch-ws-select" class="orch-select orch-select-sm" data-slot="select-trigger" aria-label="切换项目工作区"></select>
+                <button type="button" id="orch-mode-toggle" class="btn btn-outline btn-sm orch-mode-btn" data-slot="button" data-variant="outline" data-size="sm" data-mode="supervised" data-tip="监督模式：完成前停留在待查收并锁定文件作用域，需人工批准；自主模式：验证通过后自动关单">
+                  <span class="dot"></span>
+                  <span id="orch-mode-label">监督模式</span>
+                </button>
+                <button type="button" id="orch-product-btn" class="btn btn-outline btn-sm" data-slot="button" data-variant="outline" data-size="sm">
+                  <svg class="icon" data-icon="inline-start" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h6v6H3z"/><path d="M15 3h6v6h-6z"/><path d="M15 15h6v6h-6z"/><path d="M6 9v9h9"/><path d="M9 6h6"/></svg>
+                  <span>产品树</span>
+                </button>
+                <button type="button" id="orch-archive-btn" class="btn btn-outline btn-sm" data-slot="button" data-variant="outline" data-size="sm">
+                  <span>归档</span>
+                  <span id="orch-archive-count" class="badge badge-secondary" data-slot="badge">0</span>
+                </button>
+                <button type="button" id="orch-create-btn" class="btn btn-primary btn-sm" data-slot="button" data-variant="default" data-size="sm">
+                  <svg class="icon" data-icon="inline-start" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                  <span>新建任务</span>
+                </button>
+              </div>
             </div>
 
-            <div class="kanban-grid">
-              <!-- Column 1: Running Tasks -->
+            <!-- Subview A: Real-Time Passive Monitor -->
+            <div id="tm-monitor-pane" class="kanban-grid">
               <div class="kanban-col">
                 <div class="kanban-col-head">
                   <div class="kanban-col-title">
@@ -339,7 +373,6 @@
                 <div id="tm-running-list" class="stack gap-3"></div>
               </div>
 
-              <!-- Column 2: Completed & Unread -->
               <div class="kanban-col">
                 <div class="kanban-col-head">
                   <div class="kanban-col-title">
@@ -349,6 +382,98 @@
                   <span id="tm-col-unread-num" class="badge badge-secondary" data-slot="badge">0</span>
                 </div>
                 <div id="tm-unread-list" class="stack gap-3"></div>
+              </div>
+            </div>
+
+            <!-- Subview B: 4-Column Orchestration Kanban -->
+            <div id="tm-orch-pane" class="stack gap-3" hidden>
+              <div class="orch-filter-bar">
+                <div class="input-group orch-search-group" data-slot="input-group">
+                  <span class="input-group-addon" data-slot="input-group-addon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  </span>
+                  <input type="search" id="orch-search" class="input-group-input" data-slot="input-group-control" placeholder="搜索 ID、标题或 scope 路径..." aria-label="搜索编排任务" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" />
+                  <button type="button" class="input-group-clear" data-input-clear="orch-search" aria-label="清除搜索内容">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                  </button>
+                </div>
+
+                <div class="row-wrap gap-2">
+                  <div role="group" aria-label="任务层级筛选" class="toggle-group" data-slot="toggle-group" data-variant="outline" id="orch-kind-filter">
+                    <button type="button" class="toggle-group-item" data-slot="toggle-group-item" data-kind="all" aria-pressed="true">全部</button>
+                    <button type="button" class="toggle-group-item" data-slot="toggle-group-item" data-kind="epics" aria-pressed="false">仅父任务</button>
+                    <button type="button" class="toggle-group-item" data-slot="toggle-group-item" data-kind="atomic" aria-pressed="false">仅原子任务</button>
+                  </div>
+                  <select id="orch-prio-filter" class="orch-select orch-select-sm" data-slot="select-trigger" aria-label="按优先级筛选">
+                    <option value="">全部优先级</option>
+                    <option value="P0">P0 紧急</option>
+                    <option value="P1">P1 高</option>
+                    <option value="P2">P2 中</option>
+                    <option value="P3">P3 低</option>
+                  </select>
+                  <select id="orch-model-filter" class="orch-select orch-select-sm" data-slot="select-trigger" aria-label="按模型筛选">
+                    <option value="">全部模型</option>
+                  </select>
+                </div>
+
+                <div id="orch-board-stats" class="row-wrap gap-2 ml-auto mono text-xs text-muted"></div>
+              </div>
+
+              <div id="orch-kanban-grid" class="orch-kanban-grid">
+                <div class="orch-col" data-col-status="todo">
+                  <div class="kanban-col-head">
+                    <div class="kanban-col-title"><span class="dot orch-dot-todo"></span><span>待执行 (To Do)</span></div>
+                    <span id="orch-count-todo" class="badge badge-secondary" data-slot="badge">0</span>
+                  </div>
+                  <div id="orch-col-todo" class="orch-col-list" data-drop-status="todo"></div>
+                </div>
+
+                <div class="orch-col" data-col-status="in_progress">
+                  <div class="kanban-col-head">
+                    <div class="kanban-col-title"><span class="dot orch-dot-running pulse"></span><span>执行中 (Running)</span></div>
+                    <span id="orch-count-in_progress" class="badge badge-secondary" data-slot="badge">0</span>
+                  </div>
+                  <div id="orch-col-in_progress" class="orch-col-list" data-drop-status="in_progress"></div>
+                </div>
+
+                <div class="orch-col" data-col-status="review">
+                  <div class="kanban-col-head">
+                    <div class="kanban-col-title"><span class="dot orch-dot-review"></span><span>待查收 (Review)</span></div>
+                    <span id="orch-count-review" class="badge badge-secondary" data-slot="badge">0</span>
+                  </div>
+                  <div id="orch-col-review" class="orch-col-list" data-drop-status="review"></div>
+                </div>
+
+                <div class="orch-col" data-col-status="done">
+                  <div class="kanban-col-head">
+                    <div class="kanban-col-title"><span class="dot orch-dot-done"></span><span>已完成 (Done ≤5d)</span></div>
+                    <span id="orch-count-done" class="badge badge-secondary" data-slot="badge">0</span>
+                  </div>
+                  <div id="orch-col-done" class="orch-col-list" data-drop-status="done"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Subview C: SVG DAG Dependency Topology -->
+            <div id="tm-dag-pane" class="stack gap-3" hidden>
+              <div class="card card-compact" data-slot="card">
+                <div class="toolbar">
+                  <div class="row-wrap gap-2">
+                    <select id="dag-epic-select" class="orch-select orch-select-sm" data-slot="select-trigger" aria-label="按 Epic 筛选 DAG">
+                      <option value="">全部任务拓扑</option>
+                    </select>
+                    <span class="badge badge-secondary" data-slot="badge" id="dag-stats-badge">0 节点 · 0 边</span>
+                  </div>
+                  <div class="row-wrap gap-2">
+                    <span class="dag-legend-item"><span class="dag-swatch dag-swatch-crit"></span>关键路径</span>
+                    <button type="button" id="dag-clear-focus" class="btn btn-ghost btn-xs" data-slot="button" data-variant="ghost" data-size="xs" hidden>清除高亮</button>
+                    <button type="button" id="dag-fit-btn" class="btn btn-outline btn-xs" data-slot="button" data-variant="outline" data-size="xs">重置视角</button>
+                  </div>
+                </div>
+                <div id="orch-dag-stage" class="orch-dag-stage">
+                  <svg id="orch-dag-svg" class="orch-dag-svg" role="img" aria-label="任务依赖拓扑图"></svg>
+                  <div id="orch-dag-empty" class="timeline-empty-overlay" hidden></div>
+                </div>
               </div>
             </div>
           </section>
@@ -499,6 +624,7 @@
                       <div class="donut-box">
                         <svg id="an-donut-svg" class="donut-svg" viewBox="0 0 120 120"></svg>
                         <div class="donut-center">
+                          <span id="an-donut-label" class="donut-model-label mono" hidden></span>
                           <span id="an-donut-cost" class="donut-total mono">$--</span>
                           <span id="an-donut-sub" class="donut-label">预估总计</span>
                         </div>
@@ -589,7 +715,10 @@
                     <span class="input-group-addon" data-slot="input-group-addon" aria-hidden="true">
                       <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                     </span>
-                    <input type="search" id="se-search" class="input-group-input" data-slot="input-group-control" placeholder="搜索会话标题或工作区..." aria-label="搜索会话" />
+                    <input type="search" id="se-search" class="input-group-input" data-slot="input-group-control" placeholder="搜索会话标题或工作区..." aria-label="搜索会话" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" />
+                    <button type="button" class="input-group-clear" data-input-clear="se-search" aria-label="清除搜索内容">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                    </button>
                   </div>
                   <div class="row-between text-xs text-muted">
                     <span id="se-list-count">最近会话</span>
@@ -877,6 +1006,10 @@
 
         </div>
       </main>
+      <button type="button" id="btn-help-guide" class="floating-help-btn btn btn-outline btn-xs" data-slot="button" data-variant="outline" data-size="xs" data-tip="打开 GitHub 使用说明书 (GUIDE.md)" aria-label="帮助与使用指南">
+        <svg class="icon" data-icon="inline-start" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+        <span>使用指南</span>
+      </button>
     </div>
   </div>
 
@@ -916,7 +1049,123 @@
     </div>
   </div>
 
-  <div id="floating-tip" role="tooltip" data-slot="tooltip-content"></div>
+  <!-- Orchestration Task Detail Slide-Over Drawer (Native Top-Layer Dialog) -->
+  <dialog id="orch-task-drawer" class="orch-drawer" closedby="any" aria-labelledby="orch-dr-title">
+    <div id="orch-dr-sheet" class="orch-drawer-sheet"></div>
+  </dialog>
+
+  <!-- Product Tree (product.yaml) Slide-Over Drawer -->
+  <dialog id="orch-product-drawer" class="orch-drawer" closedby="any" aria-labelledby="orch-pd-title">
+    <div id="orch-pd-sheet" class="orch-drawer-sheet"></div>
+  </dialog>
+
+  <!-- Archive & >5d Done Tasks Slide-Over Drawer -->
+  <dialog id="orch-archive-drawer" class="orch-drawer" closedby="any" aria-labelledby="orch-ar-title">
+    <div id="orch-ar-sheet" class="orch-drawer-sheet"></div>
+  </dialog>
+
+  <!-- Create Task / Epic Modal Dialog -->
+  <dialog id="orch-create-dialog" class="ui-dialog ui-dialog-wide" data-slot="dialog-content" closedby="any" aria-labelledby="orch-cr-title">
+    <form id="orch-create-form" class="stack gap-3">
+      <div class="row-between gap-2" data-slot="dialog-header">
+        <h2 id="orch-cr-title" class="dialog-title" data-slot="dialog-title">新建编排任务</h2>
+        <button type="button" id="orch-cr-close" class="btn btn-ghost btn-icon-sm" data-slot="button" data-variant="ghost" data-size="icon-sm" aria-label="关闭">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="stack gap-2">
+        <label class="field-label" for="orch-cr-title-input">任务标题 *</label>
+        <input type="text" id="orch-cr-title-input" class="input" required placeholder="例如：实现订单导出接口与权限校验" autofocus />
+      </div>
+      <div class="orch-form-grid-3">
+        <div class="stack gap-1">
+          <label class="field-label" for="orch-cr-type">任务类型</label>
+          <select id="orch-cr-type" class="orch-select">
+            <option value="feature">功能 (feature)</option>
+            <option value="epic">父任务 (epic)</option>
+            <option value="ui_design">UI 设计 (ui_design)</option>
+            <option value="ui_impl">UI 实现 (ui_impl)</option>
+            <option value="bugfix">缺陷修复 (bugfix)</option>
+            <option value="refactor">重构 (refactor)</option>
+            <option value="test">测试 (test)</option>
+            <option value="migration">数据迁移 (migration·串行)</option>
+          </select>
+        </div>
+        <div class="stack gap-1">
+          <label class="field-label" for="orch-cr-prio">优先级</label>
+          <select id="orch-cr-prio" class="orch-select">
+            <option value="P0">P0 紧急</option>
+            <option value="P1">P1 高</option>
+            <option value="P2" selected>P2 中</option>
+            <option value="P3">P3 低</option>
+          </select>
+        </div>
+        <div class="stack gap-1">
+          <label class="field-label" for="orch-cr-size">规模</label>
+          <select id="orch-cr-size" class="orch-select">
+            <option value="small">Small</option>
+            <option value="medium" selected>Medium</option>
+            <option value="large">Large (自动串行)</option>
+          </select>
+        </div>
+      </div>
+      <div class="orch-form-grid-2">
+        <div class="stack gap-1">
+          <label class="field-label" for="orch-cr-parent">所属父任务 (Epic ID)</label>
+          <select id="orch-cr-parent" class="orch-select"></select>
+        </div>
+        <div class="stack gap-1">
+          <label class="field-label" for="orch-cr-deps">前置依赖 (comma-separated IDs)</label>
+          <input type="text" id="orch-cr-deps" class="input mono" placeholder="例如：T-1, T-2" />
+        </div>
+      </div>
+      <div class="orch-form-grid-2">
+        <div class="stack gap-1">
+          <label class="field-label" for="orch-cr-scope">文件作用域 Scope (冲突隔离前缀)</label>
+          <input type="text" id="orch-cr-scope" class="input mono" placeholder="例如：src/api/, tests/api/" />
+        </div>
+        <div class="stack gap-1">
+          <label class="field-label" for="orch-cr-model">推荐模型 (可选)</label>
+          <input type="text" id="orch-cr-model" class="input mono" placeholder="例如：gemini-4-hydrogen" />
+        </div>
+      </div>
+      <div class="stack gap-1">
+        <label class="field-label" for="orch-cr-ver">前置验证门禁 (verification_cmd 或验收标准)</label>
+        <input type="text" id="orch-cr-ver" class="input mono" placeholder="例如：npm test -- auth.spec.js 或 验收标准描述" />
+      </div>
+      <div class="stack gap-1">
+        <label class="field-label" for="orch-cr-desc">任务描述 / 初始计划 (Markdown)</label>
+        <textarea id="orch-cr-desc" class="orch-textarea" rows="3" placeholder="补充上下文、边界约束或预期产出..."></textarea>
+      </div>
+      <div class="dialog-footer" data-slot="dialog-footer">
+        <button type="button" id="orch-cr-cancel" class="btn btn-outline btn-sm" data-slot="button" data-variant="outline" data-size="sm">取消</button>
+        <button type="submit" id="orch-cr-submit" class="btn btn-primary btn-sm" data-slot="button" data-variant="default" data-size="sm">创建任务</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Reject Task Reason Modal Dialog -->
+  <dialog id="orch-reject-dialog" class="ui-dialog" data-slot="dialog-content" closedby="any" aria-labelledby="orch-rj-title">
+    <form id="orch-reject-form" class="stack gap-3">
+      <div class="row-between gap-2" data-slot="dialog-header">
+        <h2 id="orch-rj-title" class="dialog-title" data-slot="dialog-title">退回重做</h2>
+        <button type="button" id="orch-rj-close" class="btn btn-ghost btn-icon-sm" data-slot="button" data-variant="ghost" data-size="icon-sm" aria-label="关闭">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div id="orch-rj-task-meta" class="text-xs text-muted truncate"></div>
+      <div class="stack gap-1">
+        <label class="field-label" for="orch-rj-reason">退回原因 / 修改意见（可选）</label>
+        <textarea id="orch-rj-reason" class="orch-textarea" rows="3" placeholder="说明哪里需要调整，将自动写入任务评论供主会话返工..."></textarea>
+      </div>
+      <div class="dialog-footer" data-slot="dialog-footer">
+        <button type="button" id="orch-rj-cancel" class="btn btn-outline btn-sm" data-slot="button" data-variant="outline" data-size="sm">取消</button>
+        <button type="submit" id="orch-rj-submit" class="btn btn-primary btn-sm" data-slot="button" data-variant="default" data-size="sm">确认退回</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="floating-tip" role="tooltip" popover="manual" data-slot="tooltip-content"></div>
   <div id="toast" role="status" aria-live="polite" data-slot="toast"></div>
 
   <script>/* __INLINE_JS__ */</script>

@@ -1,18 +1,4 @@
-/* Shared theme tokens are inlined from assets/theme.css at build time */
-
-@supports not (scrollbar-color: auto) {
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  ::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
-  }
-  ::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-thumb);
-    border-radius: 999px;
-  }
-}
+/* Shared theme tokens & unified scrollbar are inlined from assets/theme.css at build time */
 
 *, *::before, *::after {
   box-sizing: border-box;
@@ -41,6 +27,13 @@ button, input, select, textarea {
   color: inherit;
 }
 
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+select:not(:disabled),
+summary {
+  cursor: pointer;
+}
+
 button:focus-visible,
 [role="tab"]:focus-visible,
 [role="radio"]:focus-visible,
@@ -59,9 +52,18 @@ textarea:focus-visible,
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 45%, transparent);
 }
 
+.input-group-input:focus,
 .input-group-input:focus-visible {
   outline: none;
   box-shadow: none;
+}
+
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .input[aria-invalid="true"],
@@ -287,20 +289,20 @@ textarea:focus-visible,
 }
 
 .brand-logo {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--sidebar-border);
-  background: var(--card);
+  width: 26px;
+  height: 26px;
+  background: transparent;
+  color: var(--foreground);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.brand-logo img {
-  width: 17px;
-  height: 17px;
+.brand-logo img,
+.brand-logo .brand-svg {
+  width: 21px;
+  height: 21px;
   object-fit: contain;
 }
 
@@ -744,7 +746,7 @@ textarea:focus-visible,
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease, transform 120ms ease;
   white-space: nowrap;
 }
 
@@ -765,6 +767,10 @@ textarea:focus-visible,
 .btn:hover:not(:disabled) {
   background: var(--accent);
   color: var(--accent-foreground);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .btn:disabled {
@@ -868,6 +874,26 @@ textarea:focus-visible,
   border-radius: var(--radius-xs);
 }
 
+.floating-help-btn {
+  position: fixed;
+  right: 16px;
+  bottom: 14px;
+  z-index: 40;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-full);
+  background: var(--card);
+  color: var(--muted-foreground);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.floating-help-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--foreground);
+  border-color: color-mix(in oklch, var(--foreground) 24%, var(--border));
+}
+
 .btn-icon {
   width: 32px;
   height: 32px;
@@ -907,7 +933,7 @@ textarea:focus-visible,
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 24px 32px;
+  padding: 20px 24px 52px;
 }
 
 .page-container {
@@ -1220,6 +1246,26 @@ textarea:focus-visible,
   white-space: nowrap;
 }
 
+button.badge {
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+button.badge:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: color-mix(in oklch, var(--foreground) 28%, var(--border));
+  color: var(--foreground);
+}
+
+button.badge.badge-secondary:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--secondary) 75%, var(--foreground) 12%);
+  border-color: color-mix(in oklch, var(--foreground) 20%, var(--border));
+}
+
+button.badge:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
 .badge-secondary {
   background: var(--secondary);
   color: var(--secondary-foreground);
@@ -1314,7 +1360,12 @@ textarea:focus-visible,
   align-items: flex-start;
   gap: 9px;
   min-width: 0;
+  flex: 1 1 220px;
+}
+
+.alert-body > .min-w-0 {
   flex: 1;
+  min-width: 0;
 }
 
 .alert-body > svg {
@@ -1331,12 +1382,24 @@ textarea:focus-visible,
 .alert-title {
   font-weight: 600;
   color: var(--foreground);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .alert-desc {
   font-size: 11.5px;
   color: var(--muted-foreground);
   margin-top: 2px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .alert-warn {
@@ -1683,6 +1746,7 @@ textarea:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
   transition: border-color 120ms ease;
 }
 
@@ -1704,6 +1768,8 @@ textarea:focus-visible,
   margin: 0;
   line-height: 1.4;
   cursor: pointer;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .task-title:hover {
@@ -2008,7 +2074,7 @@ textarea:focus-visible,
   color: var(--foreground);
 }
 
-/* Donut Layout */
+/* Donut Layout (Aligned 1:1 with Sidecar Segmented Onyx Ring + Interactive Legend) */
 .donut-layout {
   display: flex;
   align-items: center;
@@ -2021,16 +2087,25 @@ textarea:focus-visible,
   width: 144px;
   height: 144px;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
 }
 
 .donut-svg {
   width: 100%;
   height: 100%;
   transform: rotate(-90deg);
+  overflow: visible;
 }
 
 .donut-seg {
-  transition: opacity 150ms ease, stroke-width 150ms ease;
+  transition: opacity 180ms ease, stroke-width 180ms ease;
+  cursor: pointer;
+}
+
+.donut-hit {
   cursor: pointer;
 }
 
@@ -2042,18 +2117,34 @@ textarea:focus-visible,
   align-items: center;
   justify-content: center;
   text-align: center;
+  padding: 0 16px;
   pointer-events: none;
+}
+
+.donut-model-label {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--muted-foreground);
+  max-width: 82px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-bottom: 2px;
 }
 
 .donut-total {
   font-size: 16px;
   font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -0.02em;
+  color: var(--foreground);
 }
 
 .donut-label {
-  font-size: 10.5px;
+  font-size: 11px;
+  line-height: 1.25;
   color: var(--muted-foreground);
+  margin-top: 2px;
 }
 
 .donut-legend {
@@ -2070,14 +2161,63 @@ textarea:focus-visible,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 3px 6px;
-  border-radius: var(--radius-xs);
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
   cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease;
 }
 
-.donut-legend-row:hover {
-  background: var(--accent);
+.donut-legend-row:hover,
+.donut-legend-row.is-active {
+  background: var(--card-hover);
+}
+
+.donut-legend-row.is-active {
+  border-color: var(--border);
+}
+
+.donut-legend-row.is-dimmed {
+  opacity: 0.45;
+}
+
+.donut-legend-row.is-zero {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.donut-legend-row.is-zero:hover {
+  background: transparent;
+}
+
+.donut-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.donut-legend-name {
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.donut-legend-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.donut-legend-pct {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.donut-legend-cost {
+  font-weight: 600;
+  color: var(--foreground);
 }
 
 .color-swatch {
@@ -2395,13 +2535,53 @@ textarea:focus-visible,
   height: 100%;
   border: none;
   background: transparent;
-  padding: 0 10px 0 7px;
+  padding: 0 6px 0 7px;
   color: var(--foreground);
   font-size: 12px;
 }
 
 .input-group-input::placeholder {
   color: var(--muted-foreground);
+}
+
+.input-group-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 4px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.input-group-clear > svg {
+  width: 12px;
+  height: 12px;
+}
+
+.input-group-clear:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.input-group-clear:active {
+  transform: scale(0.94);
+}
+
+.input-group-clear:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.input-group:has(.input-group-input:placeholder-shown) .input-group-clear {
+  display: none;
 }
 
 .input {
@@ -2955,24 +3135,35 @@ textarea:focus-visible,
  * ========================================================================== */
 #floating-tip {
   position: fixed;
-  z-index: 80;
+  inset: auto;
+  margin: 0;
+  z-index: 90;
   pointer-events: none;
   background: var(--popover);
   color: var(--popover-foreground);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 7px 10px;
-  font-size: 11.5px;
-  line-height: 1.5;
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
   box-shadow: var(--shadow-lg);
   opacity: 0;
-  transition: opacity 90ms ease;
+  transform: translateY(2px);
+  transition: opacity 110ms ease, transform 110ms ease;
   max-width: 280px;
   white-space: pre-line;
 }
 
+#floating-tip:has(.chart-tip) {
+  padding: 7px 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
 #floating-tip.visible {
   opacity: 1;
+  transform: translateY(0);
 }
 
 .chart-tip {
@@ -3068,20 +3259,23 @@ dialog.ui-dialog {
   border-radius: var(--radius-lg);
   background: var(--popover);
   color: var(--popover-foreground);
-  padding: 22px 24px;
+  padding: 20px 22px;
   max-width: 420px;
   width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  contain: layout style;
   box-shadow: var(--shadow-lg);
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
-  transition-duration: 180ms;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-duration: 120ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
   transition-behavior: allow-discrete;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   dialog.ui-dialog {
-    transform: scale(0.96);
+    transform: scale(0.985);
   }
 }
 
@@ -3096,7 +3290,7 @@ dialog.ui-dialog[open]:where(:not([data-closing])) {
   dialog.ui-dialog[open]:where(:not([data-closing])) {
     transform: scale(1);
     @starting-style {
-      transform: scale(0.96);
+      transform: scale(0.985);
     }
   }
 }
@@ -3104,14 +3298,13 @@ dialog.ui-dialog[open]:where(:not([data-closing])) {
 dialog.ui-dialog::backdrop {
   background-color: rgba(0, 0, 0, 0);
   transition-property: background-color, display, overlay;
-  transition-duration: 180ms;
+  transition-duration: 120ms;
   transition-timing-function: ease-out;
   transition-behavior: allow-discrete;
 }
 
 dialog.ui-dialog[open]:where(:not([data-closing]))::backdrop {
-  background-color: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(2px);
+  background-color: rgba(0, 0, 0, 0.50);
   @starting-style {
     background-color: rgba(0, 0, 0, 0);
   }
@@ -3119,8 +3312,10 @@ dialog.ui-dialog[open]:where(:not([data-closing]))::backdrop {
 
 @media (prefers-reduced-motion: reduce) {
   dialog.ui-dialog,
-  dialog.ui-dialog::backdrop {
-    transition-duration: 80ms;
+  dialog.ui-dialog::backdrop,
+  dialog.orch-drawer,
+  dialog.orch-drawer::backdrop {
+    transition-duration: 60ms;
   }
 }
 
@@ -3303,6 +3498,1139 @@ dialog.ui-dialog[open]:where(:not([data-closing]))::backdrop {
 .config-row {
   display: flex;
   align-items: center;
+/* ============================================================================
+ * Orchestration Kanban, DAG Graph & Native Slide-Over Drawers
+ * ========================================================================== */
+/* Isolated Orchestration Kanban Status Tokens (does NOT alter shared --task-* / .dot / .badge tokens) */
+:root,
+:root.dark,
+:root[data-theme="dark"] {
+  --orch-status-todo: var(--muted-foreground);
+  --orch-status-running: var(--accent-blue);
+  --orch-status-running-soft: var(--accent-blue-soft);
+  --orch-status-review: oklch(0.74 0.16 55);
+  --orch-status-review-soft: color-mix(in oklch, var(--orch-status-review) 14%, transparent);
+  --orch-status-done: var(--accent-green);
+  --orch-status-done-soft: var(--accent-green-soft);
+}
+
+:root[data-theme="light"] {
+  --orch-status-todo: var(--muted-foreground);
+  --orch-status-running: var(--accent-blue);
+  --orch-status-running-soft: var(--accent-blue-soft);
+  --orch-status-review: oklch(0.62 0.18 48);
+  --orch-status-review-soft: color-mix(in oklch, var(--orch-status-review) 13%, transparent);
+  --orch-status-done: var(--accent-green);
+  --orch-status-done-soft: var(--accent-green-soft);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]):not(.dark) {
+    --orch-status-todo: var(--muted-foreground);
+    --orch-status-running: var(--accent-blue);
+    --orch-status-running-soft: var(--accent-blue-soft);
+    --orch-status-review: oklch(0.62 0.18 48);
+    --orch-status-review-soft: color-mix(in oklch, var(--orch-status-review) 13%, transparent);
+    --orch-status-done: var(--accent-green);
+    --orch-status-done-soft: var(--accent-green-soft);
+  }
+}
+
+.dot.orch-dot-todo { background: var(--orch-status-todo); }
+.dot.orch-dot-running,
+.dot.orch-dot-running.pulse { background: var(--orch-status-running); }
+.dot.orch-dot-review { background: var(--orch-status-review); }
+.dot.orch-dot-done { background: var(--orch-status-done); }
+
+.orch-badge-running,
+.orch-badge-review,
+.orch-badge-done {
+  color: var(--foreground);
+  background: transparent;
+  border-color: var(--border);
+}
+.orch-badge-running::before,
+.orch-badge-review::before,
+.orch-badge-done::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+.orch-badge-running::before { background: var(--orch-status-running); }
+.orch-badge-review::before { background: var(--orch-status-review); }
+.orch-badge-done::before { background: var(--orch-status-done); }
+
+.orch-text-running { color: var(--orch-status-running); }
+.orch-text-review { color: var(--orch-status-review); }
+.orch-text-done { color: var(--orch-status-done); }
+
+.alert.orch-alert-review {
+  border-color: color-mix(in oklch, var(--orch-status-review) 38%, var(--border));
+  background: var(--orch-status-review-soft);
+}
+.alert.orch-alert-review .alert-icon {
+  color: var(--orch-status-review);
+}
+
+.text-2xs { font-size: 10.5px; line-height: 1.35; }
+.text-warn { color: var(--accent-amber); }
+.text-crit { color: var(--accent-red); }
+.justify-end { justify-content: flex-end; }
+
+.badge-amber {
+  color: var(--foreground);
+  background: transparent;
+  border-color: var(--border);
+}
+.badge-amber::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--accent-amber);
+  flex-shrink: 0;
+}
+
+.ov-orch-banner {
+  margin-bottom: 4px;
+}
+
+.ov-orch-link {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: color-mix(in oklch, var(--foreground) 3.5%, var(--card));
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.ov-orch-link:hover {
+  background: var(--accent);
+  border-color: color-mix(in oklch, var(--foreground) 25%, var(--border));
+}
+
+.orch-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  margin-left: 5px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  font-size: 10px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.orch-tab-pill.has-review {
+  border-color: color-mix(in oklch, var(--orch-status-review) 38%, var(--border));
+  background: var(--orch-status-review-soft);
+  color: var(--orch-status-review);
+}
+
+/* ============================================================================
+ * shadcn/ui Monochrome Select (base-select + Top-Layer Motion + Accessible Ring)
+ * ========================================================================== */
+.orch-select,
+.orch-mini-move {
+  height: 32px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--input);
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.orch-select-sm {
+  width: auto;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  max-width: 210px;
+}
+
+.orch-mini-move {
+  width: auto;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: var(--radius-xs);
+  border-color: var(--border);
+  color: var(--muted-foreground);
+  gap: 4px;
+}
+
+.orch-select:hover:not(:disabled),
+.orch-mini-move:hover:not(:disabled) {
+  background-color: color-mix(in oklch, var(--accent) 70%, var(--background));
+  border-color: color-mix(in oklch, var(--foreground) 22%, var(--border));
+  color: var(--foreground);
+}
+
+.orch-select:focus:not(:focus-visible),
+.orch-mini-move:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+.orch-select:focus-visible,
+.orch-mini-move:focus-visible {
+  outline: none;
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 45%, transparent);
+}
+
+@supports not (appearance: base-select) {
+  .orch-select,
+  .orch-mini-move {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 26px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23737373' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+    background-size: 13px 13px;
+  }
+
+  .orch-mini-move {
+    padding-right: 20px;
+    background-position: right 5px center;
+    background-size: 11px 11px;
+  }
+
+  .orch-select option,
+  .orch-mini-move option {
+    background: var(--popover);
+    color: var(--popover-foreground);
+  }
+}
+
+@supports (appearance: base-select) {
+  .orch-select,
+  .orch-select::picker(select),
+  .orch-mini-move,
+  .orch-mini-move::picker(select) {
+    appearance: base-select;
+  }
+
+  .orch-select:open,
+  .orch-mini-move:open {
+    border-color: var(--ring);
+    background: var(--background);
+  }
+
+  .orch-select::picker-icon,
+  .orch-mini-move::picker-icon {
+    content: "";
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+    background-color: var(--muted-foreground);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat center / contain;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat center / contain;
+    transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease;
+  }
+
+  .orch-mini-move::picker-icon {
+    width: 11px;
+    height: 11px;
+  }
+
+  .orch-select:open::picker-icon,
+  .orch-mini-move:open::picker-icon {
+    transform: rotate(180deg);
+    background-color: var(--foreground);
+  }
+
+  .orch-select::picker(select),
+  .orch-mini-move::picker(select) {
+    background: var(--popover);
+    color: var(--popover-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 4px;
+    margin-block: 4px;
+    min-width: max(anchor-size(width), 144px);
+    max-width: min(320px, 92vw);
+    max-height: 260px;
+    overflow-y: auto;
+    box-shadow: var(--shadow-lg);
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 120ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    transition-behavior: allow-discrete;
+  }
+
+  .orch-mini-move::picker(select) {
+    min-width: max(anchor-size(width), 116px);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .orch-select::picker(select),
+    .orch-mini-move::picker(select) {
+      transform: translateY(-3px) scale(0.985);
+    }
+  }
+
+  .orch-select:open::picker(select),
+  .orch-mini-move:open::picker(select) {
+    opacity: 1;
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .orch-select:open::picker(select),
+    .orch-mini-move:open::picker(select) {
+      transform: translateY(0) scale(1);
+      @starting-style {
+        transform: translateY(-3px) scale(0.985);
+      }
+    }
+  }
+
+  .orch-select option,
+  .orch-mini-move option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 8px;
+    min-height: 28px;
+    border-radius: var(--radius-xs);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--popover-foreground);
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 80ms ease, color 80ms ease;
+  }
+
+  .orch-mini-move option {
+    min-height: 24px;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .orch-select option:hover,
+  .orch-select option:focus,
+  .orch-mini-move option:hover,
+  .orch-mini-move option:focus {
+    background: var(--accent);
+    color: var(--accent-foreground);
+    outline: none;
+  }
+
+  .orch-select option:checked,
+  .orch-mini-move option:checked {
+    background: color-mix(in oklch, var(--accent) 72%, transparent);
+    color: var(--foreground);
+    font-weight: 500;
+  }
+
+  .orch-select option::checkmark,
+  .orch-mini-move option::checkmark {
+    order: 2;
+    margin-left: auto;
+    content: "";
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+    background-color: var(--foreground);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") no-repeat center / contain;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") no-repeat center / contain;
+  }
+
+  .orch-select option:not(:checked)::checkmark,
+  .orch-mini-move option:not(:checked)::checkmark {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .orch-select::picker(select),
+    .orch-mini-move::picker(select),
+    .orch-select::picker-icon,
+    .orch-mini-move::picker-icon {
+      transition: none !important;
+    }
+  }
+}
+
+.orch-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--input);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.orch-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.orch-filter-bar .toggle-group {
+  height: 28px;
+}
+
+.orch-filter-bar .toggle-group-item {
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.orch-comment-kind {
+  width: 128px;
+}
+
+.orch-search-group {
+  width: 248px;
+  max-width: 100%;
+  height: 28px;
+}
+
+.orch-kanban-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 1180px) {
+  .orch-kanban-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .orch-kanban-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.orch-col {
+  background: color-mix(in oklch, var(--foreground) 3%, var(--background));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 220px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px auto 380px;
+}
+
+@supports not (content-visibility: auto) {
+  .orch-col {
+    contain: layout style paint;
+  }
+}
+
+.orch-col-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 150px;
+  border-radius: var(--radius-md);
+  transition: background-color 120ms ease, outline-color 120ms ease;
+}
+
+.orch-col-list.is-drop-target {
+  background: color-mix(in oklch, var(--foreground) 5%, transparent);
+  outline: 1.5px dashed color-mix(in oklch, var(--foreground) 35%, var(--border));
+  outline-offset: 3px;
+}
+
+.orch-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: border-color 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
+}
+
+.orch-card:hover {
+  border-color: color-mix(in oklch, var(--foreground) 26%, var(--border));
+}
+
+.orch-card.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.orch-card.is-epic {
+  overflow: hidden;
+  box-shadow: inset 3px 0 0 var(--foreground);
+}
+
+.orch-card.is-zombie {
+  border-color: color-mix(in oklch, var(--accent-amber) 48%, var(--border));
+}
+
+.orch-card.is-blocked {
+  opacity: 0.85;
+}
+
+.orch-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.orch-card-top .task-head-badges {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.orch-id-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.orch-prio-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+}
+
+.orch-card-title {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--foreground);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.orch-card-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.orch-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.orch-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.orch-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.orch-scope-chip {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  max-width: min(160px, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.orch-scope-chip[data-tip]:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.orch-scope-more {
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
+
+.orch-tel-box,
+.orch-epic-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.orch-tel-focus {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--foreground);
+}
+
+.orch-tel-meta {
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.orch-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.orch-done-children {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.orch-done-children-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.orch-done-children-toggle:hover {
+  color: var(--foreground);
+}
+
+.orch-done-chev {
+  transition: transform 140ms ease;
+}
+
+.orch-done-chev.is-open {
+  transform: rotate(90deg);
+}
+
+.orch-done-children-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+  min-width: 0;
+}
+
+.orch-done-child-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease;
+}
+
+.orch-done-child-row:hover {
+  background: var(--accent);
+}
+
+.orch-done-child-id {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.orch-done-child-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.orch-done-child-cost {
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  flex-shrink: 0;
+}
+
+/* Native <dialog> Slide-Over Right Drawer */
+dialog.orch-drawer {
+  margin: 0 0 0 auto;
+  padding: 0;
+  inset: 0 0 0 auto;
+  width: min(620px, 94vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: none;
+  border-left: 1px solid var(--border);
+  outline: none;
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: var(--shadow-lg);
+  opacity: 0;
+  contain: layout style;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 120ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.orch-drawer {
+    transform: translateX(14px);
+  }
+}
+
+dialog.orch-drawer[open]:where(:not([data-closing])) {
+  display: flex;
+  flex-direction: column;
+  opacity: 1;
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.orch-drawer[open]:where(:not([data-closing])) {
+    transform: translateX(0);
+    @starting-style {
+      transform: translateX(14px);
+    }
+  }
+}
+
+dialog.orch-drawer::backdrop {
+  background-color: rgba(0, 0, 0, 0);
+  transition-property: background-color, display, overlay;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.orch-drawer[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgba(0, 0, 0, 0.48);
+  @starting-style {
+    background-color: rgba(0, 0, 0, 0);
+  }
+}
+
+.orch-drawer-sheet {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  contain: layout style;
+}
+
+/* DAG Topology Canvas */
+.orch-dag-stage {
+  position: relative;
+  width: 100%;
+  height: 520px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklch, var(--muted) 45%, transparent);
+  overflow: hidden;
+  cursor: grab;
+}
+
+.orch-dag-stage.is-panning {
+  cursor: grabbing;
+}
+
+.orch-dag-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.dag-edge {
+  fill: none;
+  stroke: var(--muted-foreground);
+  stroke-width: 1.5;
+  opacity: 0.45;
+  transition: opacity 150ms ease, stroke-width 150ms ease;
+}
+
+.dag-edge.is-critical {
+  stroke: var(--accent-amber);
+  stroke-width: 2;
+  opacity: 0.8;
+}
+
+.dag-edge.is-highlighted {
+  stroke: var(--foreground);
+  stroke-width: 2.2;
+  opacity: 1;
+}
+
+.dag-edge.is-dimmed {
+  opacity: 0.12;
+}
+
+.dag-node {
+  cursor: pointer;
+  transition: opacity 150ms ease;
+}
+
+.dag-node-rect {
+  fill: var(--card);
+  stroke: var(--border);
+  stroke-width: 1.25;
+}
+
+.dag-node.is-critical .dag-node-rect {
+  stroke: color-mix(in oklch, var(--accent-amber) 60%, var(--border));
+}
+
+.dag-node.is-highlighted .dag-node-rect,
+.dag-node.is-focused .dag-node-rect {
+  stroke: var(--foreground);
+  stroke-width: 2;
+}
+
+.dag-node.is-dimmed {
+  opacity: 0.25;
+}
+
+.dag-node-id {
+  font-size: 10.5px;
+  fill: var(--muted-foreground);
+  font-weight: 600;
+}
+
+.dag-node-title {
+  font-size: 12px;
+  fill: var(--foreground);
+  font-weight: 600;
+}
+
+.dag-node-sub {
+  font-size: 10.5px;
+  fill: var(--muted-foreground);
+}
+
+.dag-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.dag-swatch {
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+}
+
+.dag-swatch-crit {
+  background: var(--accent-amber);
+}
+
+/* Native Modal Scroll Containment (modern-web-guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog.ui-dialog-wide {
+  max-width: 620px;
+}
+
+/* (Removed duplicate orch-drawer block merged into main section above) */
+
+.orch-drawer-head {
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
+  background: var(--card);
+}
+
+.orch-drawer-title {
+  margin: 0;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.orch-drawer-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.orch-drawer-body .card-subtle {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.orch-form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.orch-form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.orch-dep-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.orch-dep-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orch-dep-chip:hover {
+  background: var(--accent);
+}
+
+.orch-dep-chip:active {
+  transform: scale(0.97);
+}
+
+.orch-md-panel {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.md-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.md-h {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.md-p {
+  margin: 0;
+}
+
+.md-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.md-quote {
+  margin: 0;
+  padding: 4px 10px;
+  border-left: 2px solid var(--border);
+  color: var(--muted-foreground);
+}
+
+.md-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  font-size: 11.5px;
+}
+
+.md-inline-code {
+  padding: 1px 4px;
+  border-radius: var(--radius-xs);
+  background: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.md-link {
+  color: var(--accent-blue);
+  text-decoration: underline;
+}
+
+.orch-followup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.orch-followup-btn {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.orch-followup-btn > span {
+  width: 100%;
+  min-width: 0;
+}
+
+.orch-followup-btn:hover {
+  background: var(--accent);
+  border-color: color-mix(in oklch, var(--foreground) 24%, var(--border));
+}
+
+.orch-comments-list {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   min-width: 0;
 }
@@ -3316,4 +4644,265 @@ dialog.ui-dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--muted);
   white-space: pre-wrap;
   word-break: break-all;
+.orch-comment-item {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 9px 11px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.orch-comment-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.orch-pd-add-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 42%) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.orch-pd-add-row-submit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 520px) {
+  .orch-pd-add-row,
+  .orch-pd-add-row-submit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.orch-tree-toolbar {
+  padding: 2px 2px 4px;
+}
+
+.orch-tree-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.orch-tree-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.orch-tree-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.orch-tree-item {
+  position: relative;
+}
+
+.orch-tree-item.depth-0 {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  padding: 8px 10px;
+}
+
+.orch-tree-branch {
+  margin: 4px 0 2px 11px;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.orch-tree-branch > .orch-tree-item::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--border);
+}
+
+.orch-tree-branch > .orch-tree-item:last-child::before {
+  height: 18px;
+  bottom: auto;
+}
+
+.orch-tree-branch > .orch-tree-item::after {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: 15px;
+  width: 12px;
+  height: 1px;
+  background: var(--border);
+}
+
+.orch-tree-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  transition: background-color 120ms ease;
+}
+
+.orch-tree-branch > .orch-tree-item > .orch-tree-row:hover {
+  background: color-mix(in oklch, var(--accent) 70%, transparent);
+}
+
+.orch-tree-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.orch-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.orch-tree-toggle:hover {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.orch-tree-toggle:active {
+  transform: scale(0.94);
+}
+
+.orch-tree-chevron {
+  width: 14px;
+  height: 14px;
+  transform: rotate(90deg);
+  transition: transform 150ms ease;
+}
+
+.orch-tree-toggle[aria-expanded="false"] .orch-tree-chevron {
+  transform: rotate(0deg);
+}
+
+.orch-tree-leaf-dot {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.orch-tree-leaf-dot::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--muted-foreground);
+  opacity: 0.55;
+}
+
+.orch-tree-label-btn {
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 2px 5px;
+  margin: 0;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.orch-tree-toggle:focus-visible,
+.orch-tree-label-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--ring);
+}
+
+.orch-tree-label-btn:hover {
+  background: color-mix(in oklch, var(--accent) 65%, transparent);
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.orch-tree-label-btn:active {
+  transform: scale(0.985);
+}
+
+.orch-tree-item.depth-1 > .orch-tree-row .orch-tree-label-btn,
+.orch-tree-item.depth-1 > .orch-tree-row .orch-tree-label {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.orch-tree-label {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.orch-tree-count {
+  font-size: 11px;
+  line-height: 1.2;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--muted-foreground);
+}
+
+.orch-tree-desc {
+  margin: 1px 0 4px 30px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.orch-tree-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.orch-tree-act-subtle {
+  color: var(--muted-foreground);
+}
+
+.orch-tree-row:hover .orch-tree-act-subtle,
+.orch-tree-row:focus-within .orch-tree-act-subtle {
+  color: var(--foreground);
 }

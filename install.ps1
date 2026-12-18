@@ -63,7 +63,7 @@ if ($nodeCmd -and (Test-Path $buildScript) -and (Test-Path $srcDir)) {
     $needsBuild = -not (Test-Path $dashOut)
     if (-not $needsBuild) {
         $outTime = (Get-Item $dashOut).LastWriteTimeUtc
-        $srcFiles = @(Get-ChildItem -Path $srcDir -File -ErrorAction SilentlyContinue)
+        $srcFiles = @(Get-ChildItem -Path $srcDir -File -Recurse -ErrorAction SilentlyContinue)
         $themeCss = Join-Path $scriptDir "assets\theme.css"
         if (Test-Path $themeCss) { $srcFiles += (Get-Item $themeCss) }
         $liteSdk = Join-Path $scriptDir "mcp-app\vendor\ext-apps-lite.mjs"
@@ -83,13 +83,13 @@ if ($nodeCmd -and (Test-Path $buildScript) -and (Test-Path $srcDir)) {
 
 $samePluginDir = ($scriptDir.TrimEnd('\/') -eq $targetPluginDir.TrimEnd('\/'))
 if (-not $samePluginDir) {
-    $subDirs = @("assets", "mcp-app", "scripts", "sidecars\context-panel")
+    $subDirs = @("assets", "mcp-app", "rules", "scripts", "skills\agy-task-loop", "sidecars\context-panel")
     foreach ($sd in $subDirs) {
         New-Item -ItemType Directory -Force -Path (Join-Path $targetPluginDir $sd) | Out-Null
     }
 
     # Copy top-level manifests, docs & lifecycle scripts
-    foreach ($f in @("plugin.json", "mcp_config.json", "LICENSE", "README.md", "install.ps1", "install.sh", "uninstall.ps1", "uninstall.sh")) {
+    foreach ($f in @("plugin.json", "mcp_config.json", "LICENSE", "README.md", "README_EN.md", "GUIDE.md", "install.ps1", "install.sh", "uninstall.ps1", "uninstall.sh")) {
         $srcFile = Join-Path $scriptDir $f
         if (Test-Path $srcFile) {
             Copy-Item -Path $srcFile -Destination (Join-Path $targetPluginDir $f) -Force
@@ -126,10 +126,19 @@ if (-not $samePluginDir) {
         Copy-Item -Path $sf.FullName -Destination (Join-Path $targetPluginDir "scripts\$($sf.Name)") -Force
     }
 
+    # Copy rules & skills
+    $rulesDir = Join-Path $scriptDir "rules"
+    if (Test-Path $rulesDir) {
+        Copy-Item -Path (Join-Path $rulesDir "*") -Destination (Join-Path $targetPluginDir "rules") -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $skillsDir = Join-Path $scriptDir "skills"
+    if (Test-Path $skillsDir) {
+        Copy-Item -Path (Join-Path $skillsDir "*") -Destination (Join-Path $targetPluginDir "skills") -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
     # Clean obsolete / dev-only leftovers from older installations
     $obsoletePaths = @(
         "sidecars\context-panel\scripts",
-        "rules",
         "scripts\__pycache__",
         "scripts\build-artifact.mjs",
         "scripts\build-mcp-app.mjs",
@@ -137,7 +146,8 @@ if (-not $samePluginDir) {
         "mcp-app\vendor",
         "assets\preview.jpg",
         "assets\preview-modal.jpg",
-        "assets\logo.png"
+        "assets\logo.png",
+        "assets\logo-readme.svg"
     )
     foreach ($obs in $obsoletePaths) {
         $obsFull = Join-Path $targetPluginDir $obs
@@ -148,7 +158,7 @@ if (-not $samePluginDir) {
 
     Write-Host "      [OK] Lean runtime plugin bundle installed to: $targetPluginDir" -ForegroundColor Green
 } else {
-    foreach ($obs in @("sidecars\context-panel\scripts", "rules", "scripts\__pycache__")) {
+    foreach ($obs in @("sidecars\context-panel\scripts", "scripts\__pycache__")) {
         $obsFull = Join-Path $targetPluginDir $obs
         if (Test-Path $obsFull) {
             Remove-Item -Path $obsFull -Recurse -Force -ErrorAction SilentlyContinue

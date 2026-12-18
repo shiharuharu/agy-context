@@ -2,7 +2,7 @@
   "name": "agy-context",
   "displayName": "Context Inspector",
   "description": "Antigravity 实时上下文与 Token 监控插件：支持右侧辅助栏单会话诊断、左侧边栏全屏看板（365 天活跃热力图、多任务运行与未读进度监控、全局用量与多账号额度管理、256K 上下文解锁）。",
-  "version": "26.5.0",
+  "version": "26.5.1",
   "author": "q1u",
   "homepage": "https://github.com/q1uuuu/agy-context",
   "repository": "https://github.com/q1uuuu/agy-context",
