@@ -554,10 +554,92 @@ async function runPatchDryRun(binaryPath, targetLimit) {
 }
 
 /**
+ * Runs agy-patch.py --probe and returns the per-gate patch-site report.
+ * UI options are driven by which sites actually exist / are applied, never by the app version.
+ * @param {string} binaryPath
+ * @returns {Promise<{ok: boolean, arch: string|null, layout: string|null, gates: Record<string, any>, error?: string}>}
+ */
+async function probeBinaryGates(binaryPath) {
+  try {
+    const py = await resolvePythonAsync();
+    const out = await new Promise((resolve, reject) => {
+      cp.execFile(
+        py,
+        [AGY_PATCH_PY, '--binary', binaryPath, '--probe'],
+        { timeout: 15000, windowsHide: true, maxBuffer: 1024 * 1024 },
+        (err, stdout, stderr) => {
+          if (err) return reject(new Error(`${err.message}${stderr ? `: ${String(stderr).trim()}` : ''}`));
+          resolve(String(stdout || '').trim());
+        }
+      );
+    });
+    const line = out.split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{'));
+    const report = JSON.parse(line || '{}');
+    return { ok: true, arch: report.arch || null, layout: report.layout || null, gates: report.gates || {} };
+  } catch (err) {
+    return { ok: false, arch: null, layout: null, gates: {}, error: err.message };
+  }
+}
+
+/**
+ * Turns the patch-site report into per-option availability for the UI.
+ * @param {{ok?: boolean, layout?: string|null, gates?: Record<string, any>, error?: string}} probe
+ * @param {{ hasBackup?: boolean }} [ctx]
+ */
+export function buildGateCapabilities(probe, { hasBackup = false } = {}) {
+  const gates = (probe && probe.gates) || {};
+  const statusOf = (id) => (gates[id] && gates[id].status) || 'missing';
+  const usable = (s) => s === 'available' || s === 'patched';
+  const mk = (available, reason) => ({ available: Boolean(available), reason: available ? '' : (reason || '') });
+
+  const gate1 = statusOf('gate1');
+  const gate2 = statusOf('gate2');
+  const gate3a = statusOf('gate3a');
+  const gate3b = statusOf('gate3b');
+  const gateS = statusOf('gateS');
+  const envfix = statusOf('envfix');
+
+  const probeFailed = Boolean(probe && probe.ok === false);
+  const probeErr = probeFailed ? (probe.error || '点位探测失败') : '';
+  const contextUnlockUsable = usable(gate3a) || usable(gate3b);
+  const presetUsable = usable(gate3a);
+  const assessorUsable = usable(gateS);
+
+  const options = {
+    preset256k: mk(true, ''),
+    preset512k: mk(presetUsable, probeErr || '点位报告：没有可写入上下文上限的点位（Gate 3A 缺失）'),
+    preset900k: mk(presetUsable, probeErr || '点位报告：没有可写入上下文上限的点位（Gate 3A 缺失）'),
+    unlock: mk(contextUnlockUsable, probeErr || '点位报告：没有可用的上下文门点位（Gate 3A / 3B 都不存在或不受支持）'),
+    assessor: mk(assessorUsable, probeErr || '点位报告：没有可用的审查链点位（Gate S 缺失）'),
+    restore: mk(Boolean(hasBackup), '没有与当前版本绑定的官方原版备份')
+  };
+
+  const notes = [];
+  if (gate1 === 'not_present' || gate2 === 'not_present') {
+    const gone = [gate1 === 'not_present' ? 'Gate 1 (offersContextWindow)' : null,
+      gate2 === 'not_present' ? 'Gate 2 (ContextWindowChoice)' : null].filter(Boolean);
+    notes.push(`当前二进制没有 ${gone.join('、')} 点位（窗口档位选择机制已移除）`);
+  }
+  if (gate2 === 'not_present') {
+    notes.push('自动压缩上限改用原生环境变量 AGY_CLI_AUTO_COMPACT_OVERRIDE（如 900000 / 900K / 90%）覆盖');
+  }
+  if (envfix === 'native') {
+    notes.push('AGY_CLI_AUTO_COMPACT_OVERRIDE 由二进制原生读取，不需要补丁');
+  }
+
+  return {
+    ok: !probeFailed,
+    layout: (probe && probe.layout) || null,
+    gates,
+    options,
+    notes
+  };
+}
+
+/**
  * Executes agy-patch.py dry-run to determine whether a binary is unlocked and whether a valid version-matched backup exists.
  * @param {string} binaryPath
  * @param {'desktop'|'cli'} [key='desktop']
- * @returns {Promise<{path: string, exists: boolean, isUnlocked: boolean, isOfficialUnpatched: boolean, details: string, hasBackup: boolean, appVersion: string|null, assessorDisabled: boolean}>}
  */
 export async function inspectBinaryUnlock(binaryPath, key = 'desktop') {
   if (!binaryPath || !fs.existsSync(binaryPath)) {
@@ -569,7 +651,10 @@ export async function inspectBinaryUnlock(binaryPath, key = 'desktop') {
       details: 'Binary not found',
       hasBackup: false,
       appVersion: null,
-      assessorDisabled: false
+      assessorDisabled: false,
+      layout: null,
+      gates: {},
+      capabilities: buildGateCapabilities({ ok: false, gates: {}, error: 'Binary not found' }, { hasBackup: false })
     };
   }
 
@@ -584,9 +669,10 @@ export async function inspectBinaryUnlock(binaryPath, key = 'desktop') {
     return cached.result;
   }
 
-  const [dry, appVersion] = await Promise.all([
+  const [dry, appVersion, probe] = await Promise.all([
     runPatchDryRun(binaryPath, limitArg),
-    detectAppVersionAsync(binaryPath, key === 'desktop')
+    detectAppVersionAsync(binaryPath, key === 'desktop'),
+    probeBinaryGates(binaryPath)
   ]);
 
   // Check if a valid version-bound backup exists for this binary
@@ -605,7 +691,10 @@ export async function inspectBinaryUnlock(binaryPath, key = 'desktop') {
     details: dry.output,
     hasBackup: hasValidBackup,
     appVersion,
-    assessorDisabled: dry.assessorState === 'disabled'
+    assessorDisabled: dry.assessorState === 'disabled',
+    layout: probe.layout || null,
+    gates: probe.gates || {},
+    capabilities: buildGateCapabilities(probe, { hasBackup: hasValidBackup })
   };
   if (cacheSig) {
     unlockInspectCache.set(key, { sig: cacheSig, result });

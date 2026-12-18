@@ -2709,6 +2709,28 @@ textarea:focus-visible,
   background: var(--foreground);
 }
 
+.radio-card:disabled,
+.radio-card[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.radio-card:disabled:hover,
+.radio-card[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
+.gate-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gate-chip {
+  font-size: 10px;
+  padding: 1px 6px;
+}
+
 .target-list {
   display: flex;
   flex-direction: column;

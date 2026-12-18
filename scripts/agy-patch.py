@@ -55,6 +55,7 @@ Optional Gate S (opt-in, arm64 only): config.CommandAssessorEnabled -> return fa
 
 import argparse
 import hashlib
+import json
 import os
 import plistlib
 import re
@@ -978,6 +979,87 @@ def write_atomic_signed(dst, data, src_for_entitlements=None, make_backup=False)
             print(f"    restore: cp -p '{dst}.bak' '{dst}'")
 
 
+def _probe_one(data, funcs, text_va, text_off, arch, fn, **kw):
+    """Run a patch function on a throwaway copy and classify the site status."""
+    buf = bytearray(data)
+    try:
+        changed, msg = fn(buf, funcs, text_va, text_off, arch, **kw)
+    except PatchError as exc:
+        msg = str(exc)
+        if "symbol not found" in msg:
+            return "not_present", msg
+        return "unsupported", msg
+    except Exception as exc:  # noqa: BLE001 - report, do not swallow the run
+        return "error", str(exc)
+    if changed:
+        return "available", msg
+    low = msg.lower()
+    if "not needed" in low:
+        return "native", msg
+    if "not present" in low:
+        return "not_present", msg
+    return "patched", msg
+
+
+def probe_gates(data, funcs, text_va, text_off, arch):
+    """Non-destructive per-gate report: which patch sites exist and are applicable.
+
+    status: available | patched | not_present | native | unsupported | error
+    """
+    gates = {}
+
+    def add(gid, label, symbol, status, detail=""):
+        gates[gid] = {"id": gid, "label": label, "symbol": symbol,
+                      "status": status, "detail": detail}
+
+    if FUNC_OFFERS not in funcs:
+        add("gate1", "上下文窗口选项 (offersContextWindow)", FUNC_OFFERS, "not_present",
+            "二进制里没有该符号：这个机制在当前版本里不存在")
+    else:
+        add("gate1", "上下文窗口选项 (offersContextWindow)", FUNC_OFFERS,
+            *_probe_one(data, funcs, text_va, text_off, arch, patch_gate1_ui))
+
+    if FUNC_STORE_CHOICE not in funcs:
+        add("gate2", "窗口档位选择 (ContextWindowChoice)", FUNC_STORE_CHOICE, "not_present",
+            "二进制里没有该符号：这个机制在当前版本里不存在")
+    else:
+        add("gate2", "窗口档位选择 (ContextWindowChoice)", FUNC_STORE_CHOICE,
+            *_probe_one(data, funcs, text_va, text_off, arch, patch_gate2_store))
+
+    if FUNC_CHECKPOINT not in funcs:
+        add("gate3a", "256K 硬上限 (GetCheckpointConfig)", FUNC_CHECKPOINT, "not_present",
+            "二进制里没有该符号")
+    else:
+        add("gate3a", "256K 硬上限 (GetCheckpointConfig)", FUNC_CHECKPOINT,
+            *_probe_one(data, funcs, text_va, text_off, arch, patch_gate3a_checkpoint))
+
+    if FUNC_EXP_CHECKPOINT not in funcs:
+        add("gate3b", "实验覆盖回退 256K", FUNC_EXP_CHECKPOINT, "not_present",
+            "二进制里没有该符号")
+    else:
+        add("gate3b", "实验覆盖回退 256K", FUNC_EXP_CHECKPOINT,
+            *_probe_one(data, funcs, text_va, text_off, arch, patch_gate3b_exp_checkpoint))
+
+    if arch != "arm64":
+        add("gateS", "关闭三层审查链 (CommandAssessorEnabled)", FUNC_ASSESSOR,
+            "unsupported", "Gate S 只支持 arm64")
+    else:
+        st = assessor_state(data, funcs, text_off)
+        mapped = {"missing": "not_present", "disabled": "patched",
+                  "enabled": "available", "unknown": "unsupported"}.get(st, "unsupported")
+        add("gateS", "关闭三层审查链 (CommandAssessorEnabled)", FUNC_ASSESSOR,
+            mapped, f"assessor: {st}")
+
+    if arch != "arm64":
+        add("envfix", "AGY_CLI_AUTO_COMPACT_OVERRIDE", FUNC_OVERRIDE,
+            "unsupported", "仅 arm64")
+    else:
+        add("envfix", "AGY_CLI_AUTO_COMPACT_OVERRIDE", FUNC_OVERRIDE,
+            *_probe_one(data, funcs, text_va, text_off, arch, patch_env))
+
+    return gates
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Unlock all 3 context-window gates in agy CLI."
@@ -990,6 +1072,8 @@ def main():
     ap.add_argument("--limit", type=int, default=None,
                     help="target token limit clamp in utils.GetCheckpointConfig (e.g. 512000, 900000; 0 for unlimited)")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--probe", action="store_true",
+                    help="print a JSON report of which patch sites exist / are applied and exit")
     ap.add_argument("--in-place", action="store_true")
     ap.add_argument("--locate", action="store_true", help="print target symbols only")
     ap.add_argument("--disable-assessor", action="store_true",
@@ -1010,6 +1094,20 @@ def main():
 
     with open(src, "rb") as fh:
         data = bytearray(fh.read())
+
+    if args.probe:
+        text_va, text_off, arch = find_text_section(data)
+        funcs = build_functions(bytes(data))
+        layout = ("v2" if FUNC_EXP_OVERRIDE in funcs else "legacy")
+        report = {
+            "binary": src,
+            "arch": arch,
+            "layout": layout,
+            "gates": probe_gates(data, funcs, text_va, text_off, arch),
+        }
+        print(json.dumps(report, ensure_ascii=False))
+        return
+
     before = hashlib.sha256(data).hexdigest()
 
     if sys.platform != "win32":

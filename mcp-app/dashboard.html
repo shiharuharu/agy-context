@@ -2591,6 +2591,24 @@ height: 6px;
 border-radius: var(--radius-full);
 background: var(--foreground);
 }
+.radio-card:disabled,
+.radio-card[aria-disabled="true"] {
+opacity: 0.45;
+cursor: not-allowed;
+}
+.radio-card:disabled:hover,
+.radio-card[aria-disabled="true"]:hover {
+background: transparent;
+}
+.gate-chip-row {
+display: flex;
+flex-wrap: wrap;
+gap: 4px;
+}
+.gate-chip {
+font-size: 10px;
+padding: 1px 6px;
+}
 .target-list {
 display: flex;
 flex-direction: column;
@@ -3729,12 +3747,14 @@ border-top: 1px solid var(--border-subtle);
 <span class="text-xs text-muted">长上下文分析</span>
 </button>
 </div>
+<div id="sy-preset-hint" class="text-xs text-muted" hidden></div>
 </fieldset>
 <div class="target-list">
 <div class="target-row">
 <div class="stack gap-1 min-w-0">
 <span class="text-sm font-medium">桌面端 Language Server</span>
 <span id="sy-desktop-path" class="mono text-xs text-muted truncate">--</span>
+<div id="sy-desktop-gates" class="row-wrap gate-chip-row"></div>
 </div>
 <span id="sy-desktop-badge" class="badge shrink-0" data-slot="badge">--</span>
 </div>
@@ -3742,6 +3762,7 @@ border-top: 1px solid var(--border-subtle);
 <div class="stack gap-1 min-w-0">
 <span class="text-sm font-medium">agy CLI 终端</span>
 <span id="sy-cli-path" class="mono text-xs text-muted truncate">--</span>
+<div id="sy-cli-gates" class="row-wrap gate-chip-row"></div>
 </div>
 <span id="sy-cli-badge" class="badge shrink-0" data-slot="badge">--</span>
 </div>
@@ -5862,6 +5883,56 @@ function setPresetRadioSelection(preset) {
   }
 }
 
+const GATE_STATUS_LABEL = {
+  available: '可用',
+  patched: '已打',
+  not_present: '无点位',
+  native: '原生',
+  unsupported: '不支持',
+  missing: '未知',
+  error: '出错'
+};
+const GATE_ORDER = [
+  ['gate3a', '3A'],
+  ['gate3b', '3B'],
+  ['gateS', 'S'],
+  ['gate1', '1'],
+  ['gate2', '2'],
+  ['envfix', 'ENV']
+];
+
+/**
+ * Renders the per-gate patch-site chips for one binary. Everything comes from the
+ * probe report (which sites exist / are applied), never from the app version string.
+ */
+function renderGateChips(info, elId) {
+  const el = $(elId);
+  if (!el) return;
+  el.innerHTML = '';
+  const gates = info?.capabilities?.gates || {};
+  for (const [id, short] of GATE_ORDER) {
+    const g = gates[id];
+    if (!g) continue;
+    const st = g.status || 'missing';
+    const chip = document.createElement('span');
+    const ok = st === 'available' || st === 'patched' || st === 'native';
+    const neutral = st === 'not_present';
+    chip.className = `badge gate-chip ${ok ? 'badge-ok' : neutral ? 'badge-secondary' : 'badge-warn'}`;
+    chip.textContent = `${short} ${GATE_STATUS_LABEL[st] || st}`;
+    chip.title = `${g.label || id}${g.symbol ? ` · ${g.symbol}` : ''}${g.detail ? `\n${g.detail}` : ''}`;
+    el.appendChild(chip);
+  }
+}
+
+function optionAvailability(targets, name) {
+  const caps = targets.filter((t) => t?.capabilities?.options);
+  if (caps.length === 0) return { known: false, available: true, reason: '' };
+  const opts = caps.map((t) => t.capabilities.options[name]).filter(Boolean);
+  const available = opts.some((o) => o.available);
+  const reason = available ? '' : (opts.find((o) => o.reason)?.reason || '点位报告：不可用');
+  return { known: true, available, reason };
+}
+
 function renderUnlockStatus(d) {
   const preset = d.activePreset || '512k';
   setPresetRadioSelection(preset);
@@ -5871,24 +5942,62 @@ function renderUnlockStatus(d) {
   badge.textContent = unlocked ? '已解锁' : '官方默认 (256K)';
   badge.className = `badge ${unlocked ? 'badge-ok' : ''}`;
 
-  const renderTarget = (info, badgeId, pathId) => {
+  const renderTarget = (info, badgeId, pathId, gatesId) => {
     const b = $(badgeId);
     const p = $(pathId);
     if (!info || !info.exists) {
       b.textContent = '未找到';
       b.className = 'badge shrink-0';
       p.textContent = '未检测到可执行文件';
+      renderGateChips(null, gatesId);
       return;
     }
     b.textContent = info.isUnlocked ? `已解锁${info.appVersion ? ` · v${info.appVersion}` : ''}` : `未解锁${info.appVersion ? ` · v${info.appVersion}` : ''}`;
     b.className = `badge shrink-0 ${info.isUnlocked ? 'badge-ok' : 'badge-warn'}`;
     p.textContent = info.path || '--';
+    renderGateChips(info, gatesId);
   };
-  renderTarget(d.desktop, 'sy-desktop-badge', 'sy-desktop-path');
-  renderTarget(d.cli, 'sy-cli-badge', 'sy-cli-path');
+  renderTarget(d.desktop, 'sy-desktop-badge', 'sy-desktop-path', 'sy-desktop-gates');
+  renderTarget(d.cli, 'sy-cli-badge', 'sy-cli-path', 'sy-cli-gates');
+
+  const targets = [d.desktop, d.cli].filter((i) => i && i.exists);
+
+  // Preset cards: availability comes from the probe report (Gate 3A site).
+  const presetOptions = { '256k': 'preset256k', '512k': 'preset512k', '900k': 'preset900k' };
+  for (const card of document.querySelectorAll('#sy-preset-group [role="radio"]')) {
+    const av = optionAvailability(targets, presetOptions[card.dataset.preset] || '');
+    card.disabled = !av.available;
+    card.setAttribute('aria-disabled', String(!av.available));
+    card.title = av.available ? '' : av.reason;
+  }
+
+  const hint = $('sy-preset-hint');
+  if (hint) {
+    const lines = [];
+    for (const p of ['preset512k', 'preset900k']) {
+      const av = optionAvailability(targets, p);
+      if (av.known && !av.available && av.reason) lines.push(av.reason);
+    }
+    for (const t of targets) {
+      for (const n of (t.capabilities?.notes || [])) {
+        if (!lines.includes(n)) lines.push(n);
+      }
+    }
+    hint.hidden = lines.length === 0;
+    hint.textContent = lines.join(' · ');
+  }
 
   const hasBackup = Boolean(d.desktop?.hasBackup || d.cli?.hasBackup);
-  $('sy-restore-btn').disabled = !hasBackup;
+  const restoreAv = optionAvailability(targets, 'restore');
+  $('sy-restore-btn').disabled = !hasBackup || !restoreAv.available;
+  $('sy-restore-btn').title = restoreAv.available ? '' : restoreAv.reason;
+
+  const unlockAv = optionAvailability(targets, 'unlock');
+  const unlockBtn = $('sy-unlock-btn');
+  if (unlockBtn) {
+    unlockBtn.disabled = !unlockAv.available;
+    unlockBtn.title = unlockAv.available ? '' : unlockAv.reason;
+  }
 
   renderAssessorStatus(d);
 }
@@ -5911,12 +6020,16 @@ function renderAssessorStatus(d) {
   setState($('sy-assessor-desktop'), d.desktop);
   setState($('sy-assessor-cli'), d.cli);
 
-  const usable = Boolean(d.desktop?.exists || d.cli?.exists);
   const present = [d.desktop, d.cli].filter(i => i?.exists);
+  const targets = [d.desktop, d.cli].filter((i) => i && i.exists);
+  const av = optionAvailability(targets, 'assessor');
+  const usable = Boolean(d.desktop?.exists || d.cli?.exists) && av.available;
   const allOff = present.length > 0 && present.every(i => i.assessorDisabled);
   chk.disabled = !usable;
-  chk.checked = allOff;
+  chk.title = usable ? '' : av.reason;
+  chk.checked = allOff && usable;
   badge.textContent = !usable ? '不可用' : allOff ? '已绕过' : present.some(i => i.assessorDisabled) ? '部分绕过' : '审查中';
+  badge.title = usable ? '' : av.reason;
   badge.className = `badge ${!usable || !present.some(i => i.assessorDisabled) ? 'badge-warn' : allOff ? 'badge-ok' : 'badge-secondary'}`;
 }
 
