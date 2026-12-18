@@ -4906,3 +4906,227 @@ dialog.ui-dialog-wide {
 .orch-tree-row:focus-within .orch-tree-act-subtle {
   color: var(--foreground);
 }
+
+/* ============================================================================
+ * Context unlock workbench (compact layout)
+ * ========================================================================== */
+.unlock-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.unlock-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.unlock-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.unlock-block-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted-foreground);
+}
+
+.unlock-inline-note {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.unlock-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hint-chip {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+  background: var(--muted);
+  border-radius: var(--radius-full);
+  padding: 2px 9px;
+}
+
+.unlock-targets {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.unlock-target {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+}
+
+.unlock-target + .unlock-target {
+  border-top: 1px solid var(--border);
+}
+
+.unlock-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.unlock-target-name {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.unlock-target-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gate-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.gate-chip {
+  font-size: 10.5px;
+  padding: 1px 7px;
+}
+
+.unlock-assessor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.unlock-assessor-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.unlock-assessor-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.unlock-assessor .assessor-details {
+  margin: 0;
+}
+
+.unlock-config {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.unlock-config > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.unlock-config > summary::-webkit-details-marker {
+  display: none;
+}
+
+.unlock-config > summary::after {
+  content: "展开";
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.unlock-config[open] > summary::after {
+  content: "收起";
+}
+
+.unlock-config-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 12px 12px;
+}
+
+.config-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.config-key {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.config-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.config-json-wrap > summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+
+.config-json {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 200px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.env-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.env-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.config-hint {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}

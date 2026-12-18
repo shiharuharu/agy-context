@@ -2185,17 +2185,36 @@ function renderGateChips(info, elId) {
   if (!el) return;
   el.innerHTML = '';
   const gates = info?.capabilities?.gates || {};
-  for (const [id, short] of GATE_ORDER) {
-    const g = gates[id];
-    if (!g) continue;
-    const st = g.status || 'missing';
+  const addChip = (text, st, g) => {
     const chip = document.createElement('span');
     const ok = st === 'available' || st === 'patched' || st === 'native';
     const neutral = st === 'not_present';
     chip.className = `badge gate-chip ${ok ? 'badge-ok' : neutral ? 'badge-secondary' : 'badge-warn'}`;
-    chip.textContent = `${short} ${GATE_STATUS_LABEL[st] || st}`;
-    chip.title = `${g.label || id}${g.symbol ? ` · ${g.symbol}` : ''}${g.detail ? `\n${g.detail}` : ''}`;
+    chip.textContent = text;
+    chip.title = [g?.label, g?.symbol, g?.detail].filter(Boolean).join(' · ');
     el.appendChild(chip);
+  };
+  for (const [id, short] of [['gate3a', '3A'], ['gate3b', '3B'], ['gateS', 'S']]) {
+    const g = gates[id];
+    if (!g) continue;
+    const st = g.status || 'missing';
+    addChip(`${short} ${GATE_STATUS_LABEL[st] || st}`, st, g);
+  }
+  const g1 = gates.gate1;
+  const g2 = gates.gate2;
+  const bothGone = g1 && g2 && g1.status === 'not_present' && g2.status === 'not_present';
+  if (bothGone) {
+    addChip('1/2 无点位', 'not_present', { label: `${g1.label} / ${g2.label}`, detail: '窗口档位选择机制在当前版本已移除' });
+  } else {
+    for (const [id, short] of [['gate1', '1'], ['gate2', '2']]) {
+      const g = gates[id];
+      if (!g) continue;
+      addChip(`${short} ${GATE_STATUS_LABEL[g.status] || g.status}`, g.status, g);
+    }
+  }
+  const env = gates.envfix;
+  if (env && env.status !== 'not_present') {
+    addChip(`ENV ${GATE_STATUS_LABEL[env.status] || env.status}`, env.status, env);
   }
 }
 
@@ -2288,7 +2307,13 @@ function renderUnlockStatus(d) {
       }
     }
     hint.hidden = lines.length === 0;
-    hint.textContent = lines.join(' · ');
+    hint.innerHTML = '';
+    for (const line of lines) {
+      const chip = document.createElement('span');
+      chip.className = 'hint-chip';
+      chip.textContent = line;
+      hint.appendChild(chip);
+    }
   }
 
   const hasBackup = Boolean(d.desktop?.hasBackup || d.cli?.hasBackup);

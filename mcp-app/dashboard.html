@@ -4518,6 +4518,194 @@ color: var(--muted-foreground);
 .orch-tree-row:hover .orch-tree-act-subtle,
 .orch-tree-row:focus-within .orch-tree-act-subtle {
 color: var(--foreground);
+}
+.unlock-content {
+display: flex;
+flex-direction: column;
+gap: 16px;
+}
+.unlock-block {
+display: flex;
+flex-direction: column;
+gap: 8px;
+}
+.unlock-block-head {
+display: flex;
+align-items: baseline;
+justify-content: space-between;
+gap: 8px;
+}
+.unlock-block-title {
+font-size: 12px;
+font-weight: 600;
+letter-spacing: 0.02em;
+color: var(--muted-foreground);
+}
+.unlock-inline-note {
+font-size: 11px;
+color: var(--muted-foreground);
+}
+.unlock-hints {
+display: flex;
+flex-wrap: wrap;
+gap: 6px;
+}
+.hint-chip {
+font-size: 11px;
+line-height: 1.5;
+color: var(--muted-foreground);
+background: var(--muted);
+border-radius: var(--radius-full);
+padding: 2px 9px;
+}
+.unlock-targets {
+display: flex;
+flex-direction: column;
+border: 1px solid var(--border);
+border-radius: var(--radius-md);
+overflow: hidden;
+}
+.unlock-target {
+display: flex;
+flex-direction: column;
+gap: 5px;
+padding: 10px 12px;
+}
+.unlock-target + .unlock-target {
+border-top: 1px solid var(--border);
+}
+.unlock-target-row {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+}
+.unlock-target-name {
+font-size: 13.5px;
+font-weight: 600;
+}
+.unlock-target-sub {
+font-size: 11px;
+color: var(--muted-foreground);
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.gate-chip-row {
+display: flex;
+flex-wrap: wrap;
+gap: 4px;
+margin-top: 2px;
+}
+.gate-chip {
+font-size: 10.5px;
+padding: 1px 7px;
+}
+.unlock-assessor {
+display: flex;
+flex-direction: column;
+gap: 8px;
+padding: 10px 12px;
+border: 1px solid var(--border);
+border-radius: var(--radius-md);
+}
+.unlock-assessor-main {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+}
+.unlock-assessor-title {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+gap: 6px;
+font-size: 13.5px;
+font-weight: 600;
+}
+.unlock-assessor .assessor-details {
+margin: 0;
+}
+.unlock-config {
+border: 1px solid var(--border);
+border-radius: var(--radius-md);
+}
+.unlock-config > summary {
+display: flex;
+align-items: center;
+gap: 8px;
+padding: 10px 12px;
+cursor: pointer;
+list-style: none;
+font-size: 13px;
+font-weight: 600;
+}
+.unlock-config > summary::-webkit-details-marker {
+display: none;
+}
+.unlock-config > summary::after {
+content: "展开";
+margin-left: auto;
+font-size: 11px;
+font-weight: 400;
+color: var(--muted-foreground);
+}
+.unlock-config[open] > summary::after {
+content: "收起";
+}
+.unlock-config-body {
+display: flex;
+flex-direction: column;
+gap: 10px;
+padding: 0 12px 12px;
+}
+.config-block {
+display: flex;
+flex-direction: column;
+gap: 6px;
+padding-top: 10px;
+border-top: 1px solid var(--border);
+}
+.config-key {
+font-size: 11px;
+color: var(--muted-foreground);
+}
+.config-row {
+display: flex;
+align-items: center;
+flex-wrap: wrap;
+gap: 6px;
+min-width: 0;
+}
+.config-json-wrap > summary {
+cursor: pointer;
+font-size: 11.5px;
+color: var(--muted-foreground);
+}
+.config-json {
+margin: 6px 0 0;
+padding: 8px;
+max-height: 200px;
+overflow: auto;
+border-radius: var(--radius-sm);
+background: var(--muted);
+white-space: pre-wrap;
+word-break: break-all;
+font-size: 11px;
+line-height: 1.45;
+}
+.env-row {
+display: flex;
+align-items: center;
+gap: 6px;
+}
+.env-row input {
+flex: 1;
+min-width: 0;
+}
+.config-hint {
+font-size: 11px;
+color: var(--muted-foreground);
 }</style>
 </head>
 <body>
@@ -5269,16 +5457,18 @@ color: var(--foreground);
 </div>
 <span id="sy-unlock-badge" class="badge card-action" data-slot="card-action">检测中...</span>
 </div>
-<div class="card-content" data-slot="card-content">
-<fieldset class="field-set" data-slot="field-set">
-<legend class="field-legend" data-slot="field-legend" data-variant="label">目标上下文档位</legend>
+<div class="card-content unlock-content" data-slot="card-content">
+<section class="unlock-block">
+<div class="unlock-block-head">
+<span class="unlock-block-title">目标上下文档位</span>
+<span id="sy-preset-note" class="unlock-inline-note"></span>
+</div>
 <div id="sy-preset-group" class="radio-card-grid" data-slot="radio-group" role="radiogroup" aria-label="目标上下文档位">
 <button type="button" class="radio-card" role="radio" data-preset="256k" aria-checked="false">
 <div class="radio-card-top">
 <span class="radio-card-size mono">256K</span>
 <span class="radio-indicator" aria-hidden="true"></span>
 </div>
-<span class="badge badge-secondary fit-badge" data-slot="badge">1.0x 基准</span>
 <span class="text-xs text-muted">官方默认窗口</span>
 </button>
 <button type="button" class="radio-card" role="radio" data-preset="512k" aria-checked="true">
@@ -5286,44 +5476,45 @@ color: var(--foreground);
 <span class="radio-card-size mono">512K</span>
 <span class="radio-indicator" aria-hidden="true"></span>
 </div>
-<span class="badge badge-secondary fit-badge" data-slot="badge">~1.3x 消耗</span>
-<span class="text-xs text-muted">均衡扩展推荐</span>
+<span class="text-xs text-muted">均衡扩展</span>
 </button>
 <button type="button" class="radio-card" role="radio" data-preset="900k" aria-checked="false">
 <div class="radio-card-top">
 <span class="radio-card-size mono">900K</span>
 <span class="radio-indicator" aria-hidden="true"></span>
 </div>
-<span class="badge badge-secondary fit-badge" data-slot="badge">~1.8x 消耗</span>
-<span class="text-xs text-muted">长上下文分析</span>
+<span class="text-xs text-muted">长上下文</span>
 </button>
 </div>
-<div id="sy-preset-hint" class="text-xs text-muted" hidden></div>
-</fieldset>
-<div class="target-list">
-<div class="target-row">
-<div class="stack gap-1 min-w-0">
-<span class="text-sm font-medium">桌面端 Language Server</span>
-<span id="sy-desktop-path" class="mono text-xs text-muted truncate">--</span>
-<div id="sy-desktop-gates" class="row-wrap gate-chip-row"></div>
-</div>
+<div id="sy-preset-hint" class="unlock-hints" hidden></div>
+</section>
+<section class="unlock-block">
+<div class="unlock-targets">
+<div class="unlock-target">
+<div class="unlock-target-row">
+<span class="unlock-target-name">桌面端 Language Server</span>
 <span id="sy-desktop-badge" class="badge shrink-0" data-slot="badge">--</span>
 </div>
-<div class="target-row">
-<div class="stack gap-1 min-w-0">
-<span class="text-sm font-medium">agy CLI 终端</span>
-<span id="sy-cli-path" class="mono text-xs text-muted truncate">--</span>
-<div id="sy-cli-gates" class="row-wrap gate-chip-row"></div>
+<span id="sy-desktop-path" class="unlock-target-sub mono">--</span>
+<div id="sy-desktop-gates" class="gate-chip-row"></div>
 </div>
+<div class="unlock-target">
+<div class="unlock-target-row">
+<span class="unlock-target-name">agy CLI 终端</span>
 <span id="sy-cli-badge" class="badge shrink-0" data-slot="badge">--</span>
 </div>
+<span id="sy-cli-path" class="unlock-target-sub mono">--</span>
+<div id="sy-cli-gates" class="gate-chip-row"></div>
 </div>
-<div class="target-list">
-<div class="target-row assessor-row">
-<div class="stack gap-2 min-w-0">
-<div class="row-wrap items-center gap-2">
-<label class="text-sm font-medium" for="sy-assessor-chk">绕过工具验证，节省上下文</label>
+</div>
+</section>
+<section class="unlock-assessor">
+<div class="unlock-assessor-main">
+<div class="unlock-assessor-title">
+<label for="sy-assessor-chk">绕过工具验证，节省上下文</label>
 <span id="sy-assessor-badge" class="badge" data-slot="badge">检测中...</span>
+</div>
+<input type="checkbox" role="switch" id="sy-assessor-chk" class="ui-switch shrink-0" data-slot="switch" aria-label="绕过工具验证，节省上下文" aria-describedby="sy-assessor-desktop sy-assessor-cli" />
 </div>
 <div class="row-wrap gap-2">
 <span id="sy-assessor-desktop" class="badge badge-secondary" data-slot="badge">桌面端 --</span>
@@ -5339,30 +5530,36 @@ color: var(--foreground);
 <li><strong>生效与还原</strong>：需完全退出并重启 Antigravity；Antigravity 更新会覆盖二进制，更新后重新打开一次即可；「还原备份」会一并还原此项。仅支持 arm64。</li>
 </ul>
 </details>
-</div>
-<input type="checkbox" role="switch" id="sy-assessor-chk" class="ui-switch shrink-0" data-slot="switch" aria-label="绕过工具验证，节省上下文" aria-describedby="sy-assessor-desktop sy-assessor-cli" />
-</div>
-</div>
-<div class="config-panel" id="sy-config-panel">
-<div class="row-wrap items-center gap-2">
-<span class="text-sm font-medium">当前版本与配置</span>
+</section>
+<details id="sy-config-panel" class="unlock-config">
+<summary>
+<span class="unlock-config-title">当前版本与配置</span>
 <span id="sy-config-version" class="badge badge-secondary" data-slot="badge">--</span>
-</div>
+</summary>
+<div class="unlock-config-body">
+<div class="config-block">
 <div class="config-row">
-<span class="mono text-xs text-muted">agy CLI settings</span>
-<span id="sy-config-cli-path" class="mono text-xs truncate">--</span>
+<span class="config-key mono">agy CLI settings</span>
+<span id="sy-config-cli-path" class="mono truncate">--</span>
 </div>
-<pre id="sy-config-cli-json" class="config-json mono text-xs"></pre>
+<details class="config-json-wrap">
+<summary>查看完整 JSON</summary>
+<pre id="sy-config-cli-json" class="config-json mono"></pre>
+</details>
+</div>
+<div class="config-block">
 <div class="config-row">
-<span class="mono text-xs text-muted">AGY_CLI_AUTO_COMPACT_OVERRIDE</span>
+<span class="config-key mono">AGY_CLI_AUTO_COMPACT_OVERRIDE</span>
 </div>
-<div class="row-wrap items-center gap-2">
-<input id="sy-env-input" class="input mono text-xs" type="text" placeholder="900000 / 900K / 90%" aria-label="AGY_CLI_AUTO_COMPACT_OVERRIDE 值" />
-<button type="button" id="sy-env-save" class="btn btn-outline btn-xs" data-slot="button" data-variant="outline" data-size="xs">写入配置开 900K</button>
+<div class="env-row">
+<input id="sy-env-input" class="input mono" type="text" placeholder="900000 / 900K / 90%" aria-label="AGY_CLI_AUTO_COMPACT_OVERRIDE 值" />
+<button type="button" id="sy-env-save" class="btn btn-outline btn-xs" data-slot="button" data-variant="outline" data-size="xs">写入 900K</button>
 <button type="button" id="sy-env-clear" class="btn btn-ghost btn-xs" data-slot="button" data-variant="ghost" data-size="xs">清除</button>
 </div>
-<div id="sy-env-info" class="text-xs text-muted"></div>
+<div id="sy-env-info" class="config-hint"></div>
 </div>
+</div>
+</details>
 <div id="sy-log-card" class="terminal-card" hidden>
 <div class="terminal-head">
 <span class="mono">Execution Output</span>
@@ -10130,17 +10327,36 @@ function renderGateChips(info, elId) {
   if (!el) return;
   el.innerHTML = '';
   const gates = info?.capabilities?.gates || {};
-  for (const [id, short] of GATE_ORDER) {
-    const g = gates[id];
-    if (!g) continue;
-    const st = g.status || 'missing';
+  const addChip = (text, st, g) => {
     const chip = document.createElement('span');
     const ok = st === 'available' || st === 'patched' || st === 'native';
     const neutral = st === 'not_present';
     chip.className = `badge gate-chip ${ok ? 'badge-ok' : neutral ? 'badge-secondary' : 'badge-warn'}`;
-    chip.textContent = `${short} ${GATE_STATUS_LABEL[st] || st}`;
-    chip.title = `${g.label || id}${g.symbol ? ` · ${g.symbol}` : ''}${g.detail ? `\n${g.detail}` : ''}`;
+    chip.textContent = text;
+    chip.title = [g?.label, g?.symbol, g?.detail].filter(Boolean).join(' · ');
     el.appendChild(chip);
+  };
+  for (const [id, short] of [['gate3a', '3A'], ['gate3b', '3B'], ['gateS', 'S']]) {
+    const g = gates[id];
+    if (!g) continue;
+    const st = g.status || 'missing';
+    addChip(`${short} ${GATE_STATUS_LABEL[st] || st}`, st, g);
+  }
+  const g1 = gates.gate1;
+  const g2 = gates.gate2;
+  const bothGone = g1 && g2 && g1.status === 'not_present' && g2.status === 'not_present';
+  if (bothGone) {
+    addChip('1/2 无点位', 'not_present', { label: `${g1.label} / ${g2.label}`, detail: '窗口档位选择机制在当前版本已移除' });
+  } else {
+    for (const [id, short] of [['gate1', '1'], ['gate2', '2']]) {
+      const g = gates[id];
+      if (!g) continue;
+      addChip(`${short} ${GATE_STATUS_LABEL[g.status] || g.status}`, g.status, g);
+    }
+  }
+  const env = gates.envfix;
+  if (env && env.status !== 'not_present') {
+    addChip(`ENV ${GATE_STATUS_LABEL[env.status] || env.status}`, env.status, env);
   }
 }
 
@@ -10233,7 +10449,13 @@ function renderUnlockStatus(d) {
       }
     }
     hint.hidden = lines.length === 0;
-    hint.textContent = lines.join(' · ');
+    hint.innerHTML = '';
+    for (const line of lines) {
+      const chip = document.createElement('span');
+      chip.className = 'hint-chip';
+      chip.textContent = line;
+      hint.appendChild(chip);
+    }
   }
 
   const hasBackup = Boolean(d.desktop?.hasBackup || d.cli?.hasBackup);
