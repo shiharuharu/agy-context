@@ -722,7 +722,8 @@ export async function getOverallUnlockStatus({ forceRefresh = false } = {}) {
     desktop: desktopStatus,
     cli: cliStatus,
     activePreset: preset.preset,
-    targetLimit: preset.targetLimit
+    targetLimit: preset.targetLimit,
+    config: getConfigReport()
   };
 }
 
@@ -835,7 +836,22 @@ async function ensureVersionSafeBackup(item, isOfficialUnpatched) {
  * @param {'desktop'|'cli'|'all'} [target='all']
  * @returns {Promise<{success: boolean, message: string, output: string}>}
  */
-export async function applyUnlock(target = 'all') {
+export async function applyUnlock(target = 'all', options = {}) {
+  const opts = options || {};
+  const contextUnlock = opts.contextUnlock !== false;
+  const wantAssessor = Boolean(opts.assessor);
+  const preset = (opts.preset && Object.prototype.hasOwnProperty.call(PRESET_LIMITS, opts.preset))
+    ? { preset: opts.preset, targetLimit: PRESET_LIMITS[opts.preset] }
+    : getSavedPreset();
+
+  if (!contextUnlock && !wantAssessor) {
+    return { success: false, message: '没有选中任何选项（上下文解锁 / 绕过工具验证）', output: '' };
+  }
+  // 256K is the official default: there is no context-window site to patch, so restore instead
+  if (contextUnlock && preset.preset === '256k') {
+    return restoreOriginal(target);
+  }
+
   const binaries = resolveTargetBinaries(true);
   const targets = [];
   if ((target === 'desktop' || target === 'all') && binaries.desktop) {
@@ -852,7 +868,6 @@ export async function applyUnlock(target = 'all') {
   const results = [];
   let allSuccess = true;
   const py = await resolvePythonAsync();
-  const preset = getSavedPreset();
 
   for (const item of targets) {
     cleanupStaleTempFiles(item.path);
@@ -864,7 +879,11 @@ export async function applyUnlock(target = 'all') {
     // 2. Patch binary in-place (skip legacy .bak next to binary; backups live cleanly in BACKUPS_DIR)
     const res = await new Promise((resolve) => {
       const args = [AGY_PATCH_PY, '--binary', item.path, '--in-place', '--no-backup'];
-      args.push('--limit', String(preset.targetLimit || 512000));
+      if (contextUnlock) args.push('--limit', String(preset.targetLimit || 512000));
+      if (wantAssessor) {
+        args.push('--disable-assessor');
+        if (!contextUnlock) args.push('--assessor-only');
+      }
 
       cp.execFile(py, args, { timeout: 30000, windowsHide: true }, (err, stdout, stderr) => {
         const out = `${stdout || ''}\n${stderr || ''}`.trim();
@@ -1158,6 +1177,132 @@ export async function setAssessorDisabled(disabled, target = 'all') {
       ? `${disabled ? '已绕过工具验证' : '工具验证已恢复'}！${restartHint}`
       : '操作过程中遇到部分异常，请查看详情。',
     output: outputSummary
+  };
+}
+
+const CLI_SETTINGS_FILE = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
+const ENV_OVERRIDE_VAR = 'AGY_CLI_AUTO_COMPACT_OVERRIDE';
+const ENV_BLOCK_START = '# >>> agy-context: AGY_CLI_AUTO_COMPACT_OVERRIDE >>>';
+const ENV_BLOCK_END = '# <<< agy-context: AGY_CLI_AUTO_COMPACT_OVERRIDE <<<';
+
+function readJsonSafe(filePath) {
+  try {
+    if (fs.existsSync(filePath)) {
+      return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    }
+  } catch (e) {}
+  return null;
+}
+
+/** Shell rc file that a new terminal sources, per platform. */
+export function getShellRcPath() {
+  if (process.platform === 'darwin') return path.join(os.homedir(), '.zshrc');
+  if (process.platform === 'linux') return path.join(os.homedir(), '.bashrc');
+  return null;
+}
+
+/** Reads the managed AGY_CLI_AUTO_COMPACT_OVERRIDE value written into the shell rc. */
+export function readManagedOverride(rcPath = getShellRcPath()) {
+  if (!rcPath || !fs.existsSync(rcPath)) return null;
+  try {
+    const text = fs.readFileSync(rcPath, 'utf8');
+    const startIdx = text.indexOf(ENV_BLOCK_START);
+    const endIdx = text.indexOf(ENV_BLOCK_END);
+    if (startIdx < 0 || endIdx < startIdx) return null;
+    const block = text.slice(startIdx, endIdx + ENV_BLOCK_END.length);
+    const m = block.match(/export\s+AGY_CLI_AUTO_COMPACT_OVERRIDE=["']?([^"'\s]+)["']?/);
+    return m ? m[1] : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Validates an AGY_CLI_AUTO_COMPACT_OVERRIDE value (integer, 900K, 1M or 90%). */
+export function isValidAutoCompactOverride(value) {
+  return /^\d+$/.test(value) || /^\d+%$/.test(value) || /^\d+[KkMm]$/.test(value);
+}
+
+/** Snapshot of the current config files and env override (shown in the dashboard). */
+export function getConfigReport() {
+  const rcPath = getShellRcPath();
+  const envValue = process.env[ENV_OVERRIDE_VAR] || null;
+  const rcValue = readManagedOverride(rcPath);
+  return {
+    cliSettings: {
+      path: CLI_SETTINGS_FILE,
+      exists: fs.existsSync(CLI_SETTINGS_FILE),
+      config: readJsonSafe(CLI_SETTINGS_FILE)
+    },
+    pluginSettings: {
+      path: CONFIG_FILE,
+      exists: fs.existsSync(CONFIG_FILE),
+      config: readJsonSafe(CONFIG_FILE)
+    },
+    shellRc: rcPath
+      ? { path: rcPath, exists: fs.existsSync(rcPath), override: rcValue }
+      : null,
+    env: {
+      name: ENV_OVERRIDE_VAR,
+      value: envValue,
+      configured: rcValue || null,
+      effective: envValue || rcValue || null
+    }
+  };
+}
+
+/**
+ * Writes (or removes, when value is null/empty) the managed AGY_CLI_AUTO_COMPACT_OVERRIDE
+ * export block in the user's shell rc. New terminals pick it up; the CLI reads it natively.
+ */
+export function setAutoCompactOverride(value) {
+  const rcPath = getShellRcPath();
+  if (!rcPath) {
+    return { success: false, message: '当前平台不支持写入 shell 配置（仅 macOS ~/.zshrc / Linux ~/.bashrc）' };
+  }
+  const clean = value == null ? '' : String(value).trim();
+  if (clean && !isValidAutoCompactOverride(clean)) {
+    return { success: false, message: `不合法的覆盖值：${clean}（支持 900000、900K、1M、90%）` };
+  }
+  let text = '';
+  try {
+    if (fs.existsSync(rcPath)) text = fs.readFileSync(rcPath, 'utf8');
+  } catch (e) {
+    return { success: false, message: `读取 ${rcPath} 失败：${e.message}` };
+  }
+
+  // Drop any existing managed block (from ENV_BLOCK_START to ENV_BLOCK_END inclusive),
+  // together with the blank separator line that precedes it.
+  const startIdx = text.indexOf(ENV_BLOCK_START);
+  const endIdx = text.indexOf(ENV_BLOCK_END);
+  if (startIdx >= 0 && endIdx >= startIdx) {
+    let from = startIdx;
+    let to = endIdx + ENV_BLOCK_END.length;
+    if (text[to] === '\n') to += 1;
+    if (from >= 2 && text[from - 1] === '\n' && text[from - 2] === '\n') from -= 1;
+    text = text.slice(0, from) + text.slice(to);
+  }
+
+  if (clean) {
+    if (text.length > 0) {
+      if (!text.endsWith('\n')) text += '\n';
+      if (!text.endsWith('\n\n')) text += '\n';
+    }
+    text += `${ENV_BLOCK_START}\nexport ${ENV_OVERRIDE_VAR}=${clean}\n${ENV_BLOCK_END}\n`;
+  }
+
+  try {
+    fs.writeFileSync(rcPath, text, 'utf8');
+  } catch (e) {
+    return { success: false, message: `写入 ${rcPath} 失败：${e.message}` };
+  }
+
+  return {
+    success: true,
+    path: rcPath,
+    value: clean || null,
+    message: clean
+      ? `已写入 ${rcPath}：${ENV_OVERRIDE_VAR}=${clean}（新开终端后生效）`
+      : `已从 ${rcPath} 移除 ${ENV_OVERRIDE_VAR}`
   };
 }
 

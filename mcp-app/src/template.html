@@ -788,6 +788,27 @@
                   </div>
                   </div>
 
+                  <div class="config-panel" id="sy-config-panel">
+                    <div class="row-wrap items-center gap-2">
+                      <span class="text-sm font-medium">当前版本与配置</span>
+                      <span id="sy-config-version" class="badge badge-secondary" data-slot="badge">--</span>
+                    </div>
+                    <div class="config-row">
+                      <span class="mono text-xs text-muted">agy CLI settings</span>
+                      <span id="sy-config-cli-path" class="mono text-xs truncate">--</span>
+                    </div>
+                    <pre id="sy-config-cli-json" class="config-json mono text-xs"></pre>
+                    <div class="config-row">
+                      <span class="mono text-xs text-muted">AGY_CLI_AUTO_COMPACT_OVERRIDE</span>
+                    </div>
+                    <div class="row-wrap items-center gap-2">
+                      <input id="sy-env-input" class="input mono text-xs" type="text" placeholder="900000 / 900K / 90%" aria-label="AGY_CLI_AUTO_COMPACT_OVERRIDE 值" />
+                      <button type="button" id="sy-env-save" class="btn btn-outline btn-xs" data-slot="button" data-variant="outline" data-size="xs">写入配置开 900K</button>
+                      <button type="button" id="sy-env-clear" class="btn btn-ghost btn-xs" data-slot="button" data-variant="ghost" data-size="xs">清除</button>
+                    </div>
+                    <div id="sy-env-info" class="text-xs text-muted"></div>
+                  </div>
+
                   <div id="sy-log-card" class="terminal-card" hidden>
                     <div class="terminal-head">
                       <span class="mono">Execution Output</span>

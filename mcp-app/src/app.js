@@ -1756,6 +1756,35 @@ function optionAvailability(targets, name) {
   return { known: true, available, reason };
 }
 
+function renderConfigReport(config, d) {
+  const vEl = $('sy-config-version');
+  if (vEl) {
+    const dv = d?.desktop?.appVersion;
+    const cv = d?.cli?.appVersion;
+    vEl.textContent = `桌面端 ${dv ? `v${dv}` : '--'} · CLI ${cv ? `v${cv}` : '--'}`;
+  }
+  const cli = config?.cliSettings;
+  const pathEl = $('sy-config-cli-path');
+  const jsonEl = $('sy-config-cli-json');
+  if (pathEl) pathEl.textContent = cli ? `${cli.path}${cli.exists ? '' : ' (不存在)'}` : '--';
+  if (jsonEl) jsonEl.textContent = cli?.config ? JSON.stringify(cli.config, null, 2) : '(未能读取)';
+
+  const env = config?.env || {};
+  const input = $('sy-env-input');
+  if (input && document.activeElement !== input) {
+    input.value = env.configured || env.value || '';
+  }
+  const info = $('sy-env-info');
+  if (info) {
+    const parts = [];
+    if (env.value) parts.push(`当前进程 env: ${env.value}`);
+    if (env.configured) parts.push(`已写入配置: ${env.configured}`);
+    if (!env.value && !env.configured) parts.push('当前未设置（1.6.0 自动压缩上限默认 512K，用它覆盖为 900K）');
+    if (config?.shellRc?.path) parts.push(`写入位置: ${config.shellRc.path}`);
+    info.textContent = parts.join(' · ');
+  }
+}
+
 function renderUnlockStatus(d) {
   const preset = d.activePreset || '512k';
   setPresetRadioSelection(preset);
@@ -1823,6 +1852,7 @@ function renderUnlockStatus(d) {
   }
 
   renderAssessorStatus(d);
+  renderConfigReport(d.config, d);
 }
 
 function renderAssessorStatus(d) {
@@ -2463,17 +2493,44 @@ function wireEvents() {
     withButtonLoading($('sy-recheck-btn'), '检测中...', () => loadUnlockStatus(true))
   );
   $('sy-unlock-btn').addEventListener('click', () =>
-    withButtonLoading($('sy-unlock-btn'), '解锁中...', async () => {
+    withButtonLoading($('sy-unlock-btn'), '应用中...', async () => {
       $('sy-log-card').hidden = false;
-      $('sy-log-box').textContent = '正在执行上下文门禁解锁...';
+      const preset = document.querySelector('#sy-preset-group [role="radio"][aria-checked="true"]')?.dataset.preset || '512k';
+      const assessor = Boolean($('sy-assessor-chk')?.checked);
+      $('sy-log-box').textContent = `正在按所选项应用点位（档位 ${preset.toUpperCase()}${assessor ? ' + 绕过工具验证' : ''}）...`;
       try {
-        const res = await callTool('app_unlock_action', { action: 'unlock', target: 'all' });
+        const res = await callTool('app_unlock_action', { action: 'unlock', target: 'all', preset, assessor, contextUnlock: true });
         $('sy-log-box').textContent = res.output || res.message || JSON.stringify(res, null, 2);
-        showToast(res.message || (res.success ? '解锁完成，重启 Antigravity 后生效' : '解锁失败'), res.success ? 'ok' : 'error');
+        showToast(res.message || (res.success ? '已按选项应用，重启 Antigravity 后生效' : '应用失败'), res.success ? 'ok' : 'error');
         await loadUnlockStatus(true);
       } catch (err) {
         $('sy-log-box').textContent = err.message;
-        showToast(`解锁异常: ${err.message}`, 'error');
+        showToast(`应用异常: ${err.message}`, 'error');
+      }
+    })
+  );
+
+  $('sy-env-save').addEventListener('click', () =>
+    withButtonLoading($('sy-env-save'), '写入中...', async () => {
+      const val = ($('sy-env-input')?.value || '').trim() || '900000';
+      try {
+        const res = await callTool('app_unlock_action', { action: 'env', value: val });
+        showToast(res.message || (res.success ? `已写入 ${val}` : '写入失败'), res.success ? 'ok' : 'error');
+        await loadUnlockStatus(true);
+      } catch (err) {
+        showToast(`写入失败: ${err.message}`, 'error');
+      }
+    })
+  );
+
+  $('sy-env-clear').addEventListener('click', () =>
+    withButtonLoading($('sy-env-clear'), '清除中...', async () => {
+      try {
+        const res = await callTool('app_unlock_action', { action: 'env', value: null });
+        showToast(res.message || (res.success ? '已清除' : '清除失败'), res.success ? 'ok' : 'error');
+        await loadUnlockStatus(true);
+      } catch (err) {
+        showToast(`清除失败: ${err.message}`, 'error');
       }
     })
   );

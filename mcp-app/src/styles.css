@@ -3289,3 +3289,31 @@ dialog.ui-dialog[open]:where(:not([data-closing]))::backdrop {
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }
+
+
+.config-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.config-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.config-json {
+  margin: 0;
+  padding: 8px;
+  max-height: 160px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-all;
+}

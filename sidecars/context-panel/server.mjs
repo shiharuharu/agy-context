@@ -23,7 +23,7 @@ import {
   getLocalVersion,
   restartSidecarService
 } from '../../scripts/updater.mjs';
-import { getOverallUnlockStatus, applyUnlock, restoreOriginal, savePreset, getSavedPreset, setAssessorDisabled } from '../../scripts/context-unlocker.mjs';
+import { getOverallUnlockStatus, applyUnlock, restoreOriginal, savePreset, getSavedPreset, setAssessorDisabled, setAutoCompactOverride } from '../../scripts/context-unlocker.mjs';
 import {
   fetchAccountQuota,
   listAccounts,
@@ -630,7 +630,24 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/api/context/unlock' && req.method === 'POST') {
     try {
       const payload = await readJsonBody(req);
-      const result = await applyUnlock(payload.target || 'desktop');
+      const result = await applyUnlock(payload.target || 'desktop', {
+        contextUnlock: payload.contextUnlock !== false,
+        assessor: Boolean(payload.assessor),
+        preset: payload.preset || null
+      });
+      invalidateSharedUnlock();
+      sendJson(res, 200, result, req, false);
+    } catch (err) {
+      sendJson(res, err.statusCode || 500, { error: err.message }, req);
+    }
+    return;
+  }
+
+  // API: Set / clear AGY_CLI_AUTO_COMPACT_OVERRIDE in the shell rc (enables 900K without patching)
+  if (url.pathname === '/api/context/env' && req.method === 'POST') {
+    try {
+      const payload = await readJsonBody(req);
+      const result = setAutoCompactOverride(payload.value == null ? null : String(payload.value));
       invalidateSharedUnlock();
       sendJson(res, 200, result, req, false);
     } catch (err) {

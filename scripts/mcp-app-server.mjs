@@ -39,7 +39,8 @@ import {
   restoreOriginal,
   savePreset,
   getSavedPreset,
-  setAssessorDisabled
+  setAssessorDisabled,
+  setAutoCompactOverride
 } from './context-unlocker.mjs';
 import {
   checkForUpdates,
@@ -196,7 +197,7 @@ const TOOLS = [
   {
     name: 'app_unlock_action',
     title: 'Manage Context Unlock',
-    description: 'Inspect unlock status, set preset budget, apply binary unlock, or restore backup.',
+    description: 'Inspect unlock status (including config paths/contents and per-gate availability), set preset budget, apply the selected options, toggle the command assessor, write AGY_CLI_AUTO_COMPACT_OVERRIDE, or restore backup.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -204,7 +205,10 @@ const TOOLS = [
         force: { type: 'boolean' },
         preset: { type: 'string' },
         target: { type: 'string' },
-        disabled: { type: 'boolean' }
+        disabled: { type: 'boolean' },
+        contextUnlock: { type: 'boolean' },
+        assessor: { type: 'boolean' },
+        value: { type: 'string' }
       }
     },
     _meta: APP_ONLY_META
@@ -649,13 +653,28 @@ async function handleToolCall(name, args = {}) {
         return toolOk('Preset saved.', result);
       }
       if (action === 'unlock') {
+        const options = {
+          contextUnlock: args.contextUnlock !== false,
+          assessor: Boolean(args.assessor),
+          preset: args.preset || null
+        };
         const result = (await callSidecarApi('/api/context/unlock', {
           method: 'POST',
-          body: { target: args.target || 'desktop' },
-          timeoutMs: 15000
-        })) || await applyUnlock(args.target || 'desktop');
+          body: { target: args.target || 'desktop', ...options },
+          timeoutMs: 20000
+        })) || await applyUnlock(args.target || 'desktop', options);
         warmCache.unlockStatus = null;
         return toolOk(result.success ? 'Unlock applied.' : (result.message || 'Unlock failed'), result);
+      }
+      if (action === 'env') {
+        const value = args.value == null ? null : String(args.value);
+        const result = (await callSidecarApi('/api/context/env', {
+          method: 'POST',
+          body: { value },
+          timeoutMs: 5000
+        })) || setAutoCompactOverride(value);
+        warmCache.unlockStatus = null;
+        return toolOk(result.message || (result.success ? 'Env override written.' : 'Env override failed'), result);
       }
       if (action === 'assessor') {
         const disabled = Boolean(args.disabled);
