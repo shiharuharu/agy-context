@@ -616,15 +616,13 @@ export function buildGateCapabilities(probe, { hasBackup = false } = {}) {
 
   const notes = [];
   if (gate1 === 'not_present' || gate2 === 'not_present') {
-    const gone = [gate1 === 'not_present' ? 'Gate 1 (offersContextWindow)' : null,
-      gate2 === 'not_present' ? 'Gate 2 (ContextWindowChoice)' : null].filter(Boolean);
-    notes.push(`当前二进制没有 ${gone.join('、')} 点位（窗口档位选择机制已移除）`);
+    notes.push('无 Gate 1/2 点位（窗口档位机制已移除）');
   }
   if (gate2 === 'not_present') {
-    notes.push('自动压缩上限改用原生环境变量 AGY_CLI_AUTO_COMPACT_OVERRIDE（如 900000 / 900K / 90%）覆盖');
+    notes.push('自动压缩上限用 AGY_CLI_AUTO_COMPACT_OVERRIDE 覆盖（900000 / 900K / 90%）');
   }
   if (envfix === 'native') {
-    notes.push('AGY_CLI_AUTO_COMPACT_OVERRIDE 由二进制原生读取，不需要补丁');
+    notes.push('ENV 原生读取，无需补丁');
   }
 
   return {

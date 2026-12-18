@@ -2775,24 +2775,6 @@ height: 6px;
 border-radius: var(--radius-full);
 background: var(--foreground);
 }
-.radio-card:disabled,
-.radio-card[aria-disabled="true"] {
-opacity: 0.45;
-cursor: not-allowed;
-}
-.radio-card:disabled:hover,
-.radio-card[aria-disabled="true"]:hover {
-background: transparent;
-}
-.gate-chip-row {
-display: flex;
-flex-wrap: wrap;
-gap: 4px;
-}
-.gate-chip {
-font-size: 10px;
-padding: 1px 6px;
-}
 .target-list {
 display: flex;
 flex-direction: column;
@@ -2810,33 +2792,6 @@ border-bottom: 1px solid var(--border);
 }
 .target-row:last-child {
 border-bottom: none;
-}
-.assessor-row {
-align-items: flex-start;
-padding: 12px;
-}
-.assessor-row .ui-switch {
-margin-top: 2px;
-}
-.assessor-details summary {
-cursor: pointer;
-font-size: var(--text-xs, 12px);
-color: var(--muted-foreground);
-user-select: none;
-}
-.assessor-details summary:hover {
-color: var(--foreground);
-}
-.assessor-notes {
-margin: var(--space-2, 8px) 0 0;
-padding-left: 1.2em;
-display: grid;
-gap: 6px;
-font-size: var(--text-xs, 12px);
-line-height: 1.6;
-}
-.assessor-notes strong {
-color: var(--foreground);
 }
 .terminal-card {
 border: 1px solid var(--border);
@@ -3285,17 +3240,6 @@ gap: 5px;
 padding-top: 8px;
 border-top: 1px solid var(--border-subtle);
 }
-.config-panel {
-display: flex;
-flex-direction: column;
-gap: 6px;
-padding: 10px;
-border: 1px solid var(--border);
-border-radius: var(--radius-md);
-}
-.config-row {
-display: flex;
-align-items: center;
 :root,
 :root.dark,
 :root[data-theme="dark"] {
@@ -4283,15 +4227,6 @@ flex-direction: column;
 gap: 8px;
 min-width: 0;
 }
-.config-json {
-margin: 0;
-padding: 8px;
-max-height: 160px;
-overflow: auto;
-border-radius: var(--radius-sm);
-background: var(--muted);
-white-space: pre-wrap;
-word-break: break-all;
 .orch-comment-item {
 min-width: 0;
 border: 1px solid var(--border);
@@ -4518,6 +4453,15 @@ color: var(--muted-foreground);
 .orch-tree-row:hover .orch-tree-act-subtle,
 .orch-tree-row:focus-within .orch-tree-act-subtle {
 color: var(--foreground);
+}
+.radio-card:disabled,
+.radio-card[aria-disabled="true"] {
+opacity: 0.45;
+cursor: not-allowed;
+}
+.radio-card:disabled:hover,
+.radio-card[aria-disabled="true"]:hover {
+background: transparent;
 }
 .unlock-content {
 display: flex;

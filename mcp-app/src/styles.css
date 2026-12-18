@@ -2889,28 +2889,6 @@ button.badge:active:not(:disabled) {
   background: var(--foreground);
 }
 
-.radio-card:disabled,
-.radio-card[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.radio-card:disabled:hover,
-.radio-card[aria-disabled="true"]:hover {
-  background: transparent;
-}
-
-.gate-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.gate-chip {
-  font-size: 10px;
-  padding: 1px 6px;
-}
-
 .target-list {
   display: flex;
   flex-direction: column;
@@ -2930,39 +2908,6 @@ button.badge:active:not(:disabled) {
 
 .target-row:last-child {
   border-bottom: none;
-}
-
-.assessor-row {
-  align-items: flex-start;
-  padding: 12px;
-}
-
-.assessor-row .ui-switch {
-  margin-top: 2px;
-}
-
-.assessor-details summary {
-  cursor: pointer;
-  font-size: var(--text-xs, 12px);
-  color: var(--muted-foreground);
-  user-select: none;
-}
-
-.assessor-details summary:hover {
-  color: var(--foreground);
-}
-
-.assessor-notes {
-  margin: var(--space-2, 8px) 0 0;
-  padding-left: 1.2em;
-  display: grid;
-  gap: 6px;
-  font-size: var(--text-xs, 12px);
-  line-height: 1.6;
-}
-
-.assessor-notes strong {
-  color: var(--foreground);
 }
 
 .terminal-card {
@@ -3485,19 +3430,6 @@ dialog.ui-dialog[open]:where(:not([data-closing]))::backdrop {
   border-top: 1px solid var(--border-subtle);
 }
 
-
-.config-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-}
-
-.config-row {
-  display: flex;
-  align-items: center;
 /* ============================================================================
  * Orchestration Kanban, DAG Graph & Native Slide-Over Drawers
  * ========================================================================== */
@@ -4635,15 +4567,6 @@ dialog.ui-dialog-wide {
   min-width: 0;
 }
 
-.config-json {
-  margin: 0;
-  padding: 8px;
-  max-height: 160px;
-  overflow: auto;
-  border-radius: var(--radius-sm);
-  background: var(--muted);
-  white-space: pre-wrap;
-  word-break: break-all;
 .orch-comment-item {
   min-width: 0;
   border: 1px solid var(--border);
@@ -4910,6 +4833,17 @@ dialog.ui-dialog-wide {
 /* ============================================================================
  * Context unlock workbench (compact layout)
  * ========================================================================== */
+.radio-card:disabled,
+.radio-card[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.radio-card:disabled:hover,
+.radio-card[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
 .unlock-content {
   display: flex;
   flex-direction: column;
