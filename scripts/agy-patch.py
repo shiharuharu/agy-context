@@ -624,7 +624,11 @@ def _patch_gate3b_experiment_override(data, funcs, text_va, text_off):
         ...
         blr x6                 ; feature-provider flag check (HasFlag)
         tbz w0, #0, <return>   ; false -> keep default checkpoint config
-    NOP the tbz so the experiment override always applies.
+        <merge experiment override, incl. its hardcoded 256K max_token_limit>
+
+    Turn the tbz into an unconditional `b <return>` so the flag check always fails
+    and the experiment override is never merged (same effect as the legacy fallback:
+    the default full-budget checkpoint config is kept).
 
     Returns (changed, message) or None when the new layout does not match.
     """
@@ -649,13 +653,18 @@ def _patch_gate3b_experiment_override(data, funcs, text_va, text_off):
         w0, w1 = struct.unpack_from("<II", body, rel)
         if (w0 & 0xFFFFFC1F) != 0xD63F0000:  # blr xR
             continue
-        if w1 == 0xD503201F:             # nop -> already patched
+        if (w1 & 0xFC000000) == 0x14000000:  # unconditional b -> already patched
             return False, f"[Gate 3B] {FUNC_EXP_OVERRIDE}: already patched"
         # tbz w0, #0, <label>: opc=0b0110110 (32-bit), bit index 0, Rt=w0
         if (w1 & 0x7F000000) == 0x36000000 and (w1 & 0x0000F81F) == 0:
-            data[fn_off + rel + 4:fn_off + rel + 8] = NOP_ARM64
+            imm19 = (w1 >> 5) & 0x7FFFF
+            if imm19 & 0x40000:
+                imm19 -= 0x80000
+            site = fn_va + rel + 4
+            target = site + imm19 * 4
+            data[fn_off + rel + 4:fn_off + rel + 8] = struct.pack("<I", encode_b(site, target))
             return True, (f"[Gate 3B] {FUNC_EXP_OVERRIDE}: bypassed HasFlag override "
-                          f"@ {fn_va + rel + 4:#x} (4-byte nop)")
+                          f"@ {site:#x} (tbz -> b {target:#x}, experiment override stays off)")
         return None
     return None
 
