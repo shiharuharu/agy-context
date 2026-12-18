@@ -637,6 +637,41 @@ export function buildGateCapabilities(probe, { hasBackup = false } = {}) {
 }
 
 /**
+ * Derives "is a patch applied / is the binary pristine" purely from the gate-site probe report.
+ * @param {{ok?: boolean, gates?: Record<string, any>}} probe
+ * @param {number|null} [presetLimit]
+ */
+export function classifyGates(probe, presetLimit = null) {
+  const gates = (probe && probe.gates) || {};
+  const st = (id) => (gates[id] && gates[id].status) || 'missing';
+  const isPatched = (id) => st(id) === 'patched';
+  const probeOk = !(probe && probe.ok === false);
+
+  const contextIds = ['gate1', 'gate2', 'gate3a', 'gate3b'];
+  const applicable = contextIds.filter((id) => ['available', 'patched'].includes(st(id)));
+  const contextPatchedAny = contextIds.some(isPatched);
+  const allContextPatched = applicable.length > 0 && applicable.every(isPatched);
+
+  const gate3aLimit = gates.gate3a && typeof gates.gate3a.limit === 'number' ? gates.gate3a.limit : null;
+  const limitMatches = gate3aLimit === null || gate3aLimit === 0 || !presetLimit || gate3aLimit === presetLimit;
+
+  const anyPatched = ['gate1', 'gate2', 'gate3a', 'gate3b', 'gateS', 'envfix'].some(isPatched);
+  const isOfficialUnpatched = probeOk && !anyPatched
+    && st('gate3a') === 'available' && st('gate3b') === 'available';
+
+  return {
+    probeOk,
+    gate3aLimit,
+    contextPatchedAny,
+    allContextPatched,
+    isPatchedAny: anyPatched,
+    isOfficialUnpatched,
+    isUnlockedAtPreset: allContextPatched && limitMatches,
+    assessorDisabled: isPatched('gateS')
+  };
+}
+
+/**
  * Executes agy-patch.py dry-run to determine whether a binary is unlocked and whether a valid version-matched backup exists.
  * @param {string} binaryPath
  * @param {'desktop'|'cli'} [key='desktop']
@@ -683,17 +718,20 @@ export async function inspectBinaryUnlock(binaryPath, key = 'desktop') {
     }
   }
 
+  const gateVerdict = classifyGates(probe, limitArg);
+
   const result = {
     path: binaryPath,
     exists: true,
-    isUnlocked: dry.isUnlockedAtPreset,
-    isOfficialUnpatched: dry.isOfficialUnpatched,
+    isUnlocked: gateVerdict.isUnlockedAtPreset,
+    isOfficialUnpatched: gateVerdict.isOfficialUnpatched,
     details: dry.output,
     hasBackup: hasValidBackup,
     appVersion,
-    assessorDisabled: dry.assessorState === 'disabled',
+    assessorDisabled: gateVerdict.assessorDisabled,
     layout: probe.layout || null,
     gates: probe.gates || {},
+    verdict: gateVerdict,
     capabilities: buildGateCapabilities(probe, { hasBackup: hasValidBackup })
   };
   if (cacheSig) {
@@ -873,8 +911,8 @@ export async function applyUnlock(target = 'all', options = {}) {
     cleanupStaleTempFiles(item.path);
 
     // 1. Check whether target is clean official unpatched; if so, create/refresh version-bound backup
-    const preCheck = await runPatchDryRun(item.path, preset.targetLimit ?? 0);
-    const bakInfo = await ensureVersionSafeBackup(item, preCheck.isOfficialUnpatched);
+    const preVerdict = classifyGates(await probeBinaryGates(item.path), preset.targetLimit ?? null);
+    const bakInfo = await ensureVersionSafeBackup(item, preVerdict.isOfficialUnpatched);
 
     // 2. Patch binary in-place (skip legacy .bak next to binary; backups live cleanly in BACKUPS_DIR)
     const res = await new Promise((resolve) => {
@@ -961,13 +999,13 @@ export async function restoreOriginal(target = 'all') {
 
       const currentVersion = await detectAppVersionAsync(item.path, item.isDesktop);
       const currentSha = computeFileSha256(item.path);
-      const dry = await runPatchDryRun(item.path, 0);
+      const verdict = classifyGates(await probeBinaryGates(item.path), null);
 
       // Guard 1: Already official unpatched binary -> NEVER overwrite with any backup!
       // Exception: if the bytes are back to the original prologue but the file is ad-hoc
       // re-signed (Gate S toggled off), the vendor signature is gone: fall through so the
       // official-signed backup can be put back.
-      if (dry.isOfficialUnpatched) {
+      if (verdict.isOfficialUnpatched) {
         const sig = classifySignature(item.path);
         const metaForGuard = metaAll[item.key];
         const hasBackup = !!(metaForGuard && metaForGuard.backupPath && fs.existsSync(metaForGuard.backupPath));
@@ -1099,8 +1137,8 @@ export async function setAssessorDisabled(disabled, target = 'all') {
     cleanupStaleTempFiles(item.path);
 
     // Same version-bound backup as the context unlock, so "还原备份" also reverts this gate.
-    const preCheck = await runPatchDryRun(item.path, preset.targetLimit ?? 0);
-    const bakInfo = await ensureVersionSafeBackup(item, preCheck.isOfficialUnpatched);
+    const preVerdict = classifyGates(await probeBinaryGates(item.path), preset.targetLimit ?? null);
+    const bakInfo = await ensureVersionSafeBackup(item, preVerdict.isOfficialUnpatched);
 
     const args = disabled
       ? [AGY_PATCH_PY, '--binary', item.path, '--in-place', '--no-backup', '--disable-assessor', '--assessor-only']
@@ -1132,8 +1170,8 @@ export async function setAssessorDisabled(disabled, target = 'all') {
       // backup back so the file keeps its official signature (and a later unlock cannot
       // mistake the ad-hoc copy for a new official build).
       if (!disabled) {
-        const after = await runPatchDryRun(item.path, preset.targetLimit ?? 0);
-        if (after.isOfficialUnpatched) {
+        const afterVerdict = classifyGates(await probeBinaryGates(item.path), preset.targetLimit ?? null);
+        if (afterVerdict.isOfficialUnpatched) {
           const meta = metaAll[item.key];
           if (meta && meta.backupPath && fs.existsSync(meta.backupPath)) {
             const backupSha = computeFileSha256(meta.backupPath);

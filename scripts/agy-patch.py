@@ -1001,6 +1001,48 @@ def _probe_one(data, funcs, text_va, text_off, arch, fn, **kw):
     return "patched", msg
 
 
+def _probe_gate3a(data, funcs, text_va, text_off, arch):
+    """Report Gate 3A as available / patched (+ current token limit) / not_present / unsupported.
+
+    patch_gate3a_checkpoint(target_limit=None) would re-patch a binary that already carries a
+    numeric clamp (900K etc.), so the probe inspects the clamp site directly instead.
+    """
+    if FUNC_CHECKPOINT not in funcs:
+        return "not_present", None, "binary has no utils.GetCheckpointConfig"
+    entryoff, size = funcs[FUNC_CHECKPOINT]
+    fn_off = text_off + entryoff
+    body = bytes(data[fn_off:fn_off + (size or 0x600)])
+
+    if arch == "arm64":
+        nop6 = NOP_ARM64 * 6
+        if body.find(nop6) >= 0:
+            return "patched", 0, "[Gate 3A] already patched (unlimited)"
+        if body.find(CLAMP_256K_ARM64) >= 0:
+            return "available", None, "[Gate 3A] 256K clamp present"
+        # movz x4,#lo ; movk x4,#hi,lsl#16 ; cmp w3,w4 ; (same) ; csel x3,x3,x4,lo
+        movz_mask, movz_val = 0xFFE0001F, 0xD2800004
+        movk_mask, movk_val = 0xFFE0001F, 0xF2A00004
+        for i in range(0, len(body) - 24, 4):
+            w0, w1, w2, w3, w4, w5 = struct.unpack_from("<IIIIII", body, i)
+            if ((w0 & movz_mask) == movz_val and (w1 & movk_mask) == movk_val
+                    and w2 == 0x6B04007F and w5 == 0x9A843063):
+                limit = (((w1 >> 5) & 0xFFFF) << 16) | ((w0 >> 5) & 0xFFFF)
+                return "patched", limit, f"[Gate 3A] clamped to {limit:,} tokens (0x{limit:x})"
+        return "unsupported", None, "[Gate 3A] clamp site not recognised"
+
+    clamp_re = rb'\x81([\xf8-\xff])(....)[\xb8-\xbf](....)\x0f\x42([\xc0-\xff])'
+    bypassed_re = rb'\x89([\xc0-\xff])\x90{12}'
+    if re.search(bypassed_re, body):
+        return "patched", 0, "[Gate 3A] already patched (unlimited)"
+    for m in re.finditer(clamp_re, body):
+        lim = struct.unpack("<I", m.group(2))[0]
+        if lim >= 100000:
+            if lim == 256000:
+                return "available", None, "[Gate 3A] 256K clamp present"
+            return "patched", lim, f"[Gate 3A] clamped to {lim:,} tokens (0x{lim:x})"
+    return "unsupported", None, "[Gate 3A] clamp site not recognised"
+
+
 def probe_gates(data, funcs, text_va, text_off, arch):
     """Non-destructive per-gate report: which patch sites exist and are applicable.
 
@@ -1026,12 +1068,11 @@ def probe_gates(data, funcs, text_va, text_off, arch):
         add("gate2", "窗口档位选择 (ContextWindowChoice)", FUNC_STORE_CHOICE,
             *_probe_one(data, funcs, text_va, text_off, arch, patch_gate2_store))
 
-    if FUNC_CHECKPOINT not in funcs:
-        add("gate3a", "256K 硬上限 (GetCheckpointConfig)", FUNC_CHECKPOINT, "not_present",
-            "二进制里没有该符号")
-    else:
-        add("gate3a", "256K 硬上限 (GetCheckpointConfig)", FUNC_CHECKPOINT,
-            *_probe_one(data, funcs, text_va, text_off, arch, patch_gate3a_checkpoint))
+    st, limit, detail = _probe_gate3a(data, funcs, text_va, text_off, arch)
+    gates["gate3a"] = {"id": "gate3a", "label": "256K 硬上限 (GetCheckpointConfig)",
+                       "symbol": FUNC_CHECKPOINT, "status": st, "detail": detail}
+    if limit is not None:
+        gates["gate3a"]["limit"] = limit
 
     if FUNC_EXP_CHECKPOINT not in funcs:
         add("gate3b", "实验覆盖回退 256K", FUNC_EXP_CHECKPOINT, "not_present",
